@@ -1,52 +1,42 @@
-"""Frozen market snapshot record/replay for offline tests and DeepEval benchmarks."""
+"""Frozen JSON snapshot record/replay and unified LIVE / RECORD / REPLAY helper."""
 
 import hashlib
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 from pydantic import TypeAdapter
 
 from capital_compass.config import DataMode, get_settings
 from capital_compass.data.cache import RedisCache, make_cache_key
 
-T = TypeVar("T")
-
-_FILENAME_SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
-_MAX_STEM_LENGTH = 80
-
 
 class SnapshotNotFoundError(FileNotFoundError):
-    """Raised in ``replay`` mode when no recorded snapshot exists for a key."""
+    """Raised in replay mode when no recorded snapshot exists for a key."""
 
 
-def _sanitize_key(key: str) -> str:
-    """Convert a cache/snapshot key into a safe, collision-resistant filename stem."""
-    stripped = key.strip()
-    cleaned = _FILENAME_SAFE_RE.sub("_", stripped).strip("_")
-    # Preserve simple keys like "NVDA" verbatim; add a short hash if altered or long.
-    if cleaned and cleaned == stripped and len(cleaned) <= _MAX_STEM_LENGTH:
+def _safe_stem(text: str) -> str:
+    """Turn a key into a safe filename stem, adding a short hash if altered."""
+    text = text.strip()
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", text).strip("_")
+    # Keep simple keys like "NVDA" readable; append a hash if characters were stripped or too long.
+    if cleaned and cleaned == text and len(cleaned) <= 80:
         return cleaned
-    digest = hashlib.sha256(stripped.encode("utf-8")).hexdigest()[:10]
-    prefix = cleaned[:40] if cleaned else "item"
-    return f"{prefix}_{digest}"
+    digest = hashlib.sha256(text.encode()).hexdigest()[:10]
+    return f"{cleaned[:40] or 'item'}_{digest}"
 
 
 class SnapshotStore:
-    """Stores and loads typed Pydantic payloads as readable JSON files on disk."""
+    """Reads and writes typed Pydantic payloads as pretty-printed JSON files."""
 
     def __init__(self, base_dir: str | Path | None = None) -> None:
-        self.base_dir = Path(base_dir) if base_dir is not None else Path(get_settings().snapshot_dir)
+        self.base_dir = Path(base_dir or get_settings().snapshot_dir)
 
     def path_for(self, namespace: str, key: str) -> Path:
-        """Return the deterministic JSON file path for a namespace + key."""
-        safe_ns = _sanitize_key(namespace.lower())
-        safe_key = _sanitize_key(key)
-        return self.base_dir / safe_ns / f"{safe_key}.json"
+        return self.base_dir / _safe_stem(namespace.lower()) / f"{_safe_stem(key)}.json"
 
     def exists(self, namespace: str, key: str) -> bool:
-        """Return ``True`` if a snapshot file exists for the given namespace and key."""
         return self.path_for(namespace, key).is_file()
 
     def save(
@@ -56,24 +46,19 @@ class SnapshotStore:
         value: Any,
         value_type: Any | None = None,
     ) -> Path:
-        """Serialize a typed payload to pretty-printed JSON on disk."""
         path = self.path_for(namespace, key)
         path.parent.mkdir(parents=True, exist_ok=True)
-        adapter = TypeAdapter(value_type if value_type is not None else type(value))
-        payload = adapter.dump_json(value, indent=2).decode("utf-8")
-        path.write_text(payload, encoding="utf-8")
+        adapter = TypeAdapter(value_type or type(value))
+        path.write_bytes(adapter.dump_json(value, indent=2))
         return path
 
     def load(self, namespace: str, key: str, value_type: Any) -> Any:
-        """Load and validate a typed payload from disk."""
         path = self.path_for(namespace, key)
         if not path.is_file():
             raise SnapshotNotFoundError(
-                f"No recorded snapshot found at '{path}'. "
-                "Run in DATA_MODE=record first to capture this snapshot."
+                f"No recorded snapshot at '{path}'. Run with DATA_MODE=record first."
             )
-        raw = path.read_text(encoding="utf-8")
-        return TypeAdapter(value_type).validate_json(raw)
+        return TypeAdapter(value_type).validate_json(path.read_bytes())
 
 
 async def get_or_fetch(
@@ -81,41 +66,32 @@ async def get_or_fetch(
     namespace: str,
     key: str,
     value_type: Any,
-    fetcher: Callable[[], Awaitable[T]],
+    fetcher: Callable[[], Awaitable[Any]],
     ttl_seconds: int,
     mode: DataMode | None = None,
     cache: RedisCache | None = None,
     snapshot_store: SnapshotStore | None = None,
-) -> T:
-    """Unified LIVE / RECORD / REPLAY data retrieval helper.
-
-    - ``replay``: Load deterministically from disk (never hits Redis or live APIs).
-    - ``record``: Call the live ``fetcher`` and write the payload to a JSON snapshot.
-    - ``live``: Check Redis first; on miss (or if Redis is down), call ``fetcher``
-      and best-effort store the result in Redis with ``ttl_seconds``.
-    """
+) -> Any:
+    """Fetch data by mode: replay (disk), record (API -> disk), or live (Redis -> API)."""
     active_mode = mode or get_settings().data_mode
 
     if active_mode == "replay":
-        store = snapshot_store or SnapshotStore()
-        return store.load(namespace, key, value_type)
+        return (snapshot_store or SnapshotStore()).load(namespace, key, value_type)
 
     if active_mode == "record":
         value = await fetcher()
-        store = snapshot_store or SnapshotStore()
-        store.save(namespace, key, value, value_type=value_type)
+        (snapshot_store or SnapshotStore()).save(namespace, key, value, value_type=value_type)
         return value
 
-    # Default: LIVE mode with fail-open Redis TTL caching.
+    # LIVE mode: bypass cache logic when no RedisCache is configured.
+    if cache is None:
+        return await fetcher()
+
     cache_key = make_cache_key(namespace, key)
-    if cache is not None:
-        cached = await cache.get(cache_key, value_type)
-        if cached is not None:
-            return cached
+    cached = await cache.get(cache_key, value_type)
+    if cached is not None:
+        return cached
 
     value = await fetcher()
-
-    if cache is not None:
-        await cache.set(cache_key, value, ttl_seconds=ttl_seconds, value_type=value_type)
-
+    await cache.set(cache_key, value, ttl_seconds=ttl_seconds, value_type=value_type)
     return value

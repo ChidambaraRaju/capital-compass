@@ -5,19 +5,17 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 from capital_compass.schemas.debate import DebateSide
-
-VerificationLayer = Literal["layer1_id", "layer1_numeric", "layer2_llm"]
-IssueSeverity = Literal["error", "warning"]
+from capital_compass.schemas.evidence import NonEmptyStr
 
 
 class VerificationIssue(BaseModel):
     """Specific grounding or numerical error flagged on a debate claim."""
 
     side: DebateSide
-    claim_index: int = Field(ge=0, description="Zero-based index into DebateArgument.claims.")
-    layer: VerificationLayer
-    severity: IssueSeverity = "error"
-    message: str = Field(min_length=1)
+    claim_index: int = Field(ge=0)
+    layer: Literal["layer1_id", "layer1_numeric", "layer2_llm"]
+    severity: Literal["error", "warning"] = "error"
+    message: NonEmptyStr
     evidence_id: str | None = None
     claimed_value: float | None = None
     expected_value: float | None = None
@@ -30,11 +28,8 @@ class VerificationReport(BaseModel):
     total_claims: int = Field(ge=0)
     verified_claims: int = Field(ge=0)
     verification_rate: float = Field(ge=0.0, le=1.0)
-    failing_sides: list[DebateSide] = Field(
-        default_factory=list,
-        description="Debate sides that must be re-run in a targeted retry.",
-    )
-    issues: list[VerificationIssue] = Field(default_factory=list)
+    failing_sides: list[DebateSide] = []
+    issues: list[VerificationIssue] = []
 
     @model_validator(mode="after")
     def _validate_counts(self) -> "VerificationReport":

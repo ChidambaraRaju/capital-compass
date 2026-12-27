@@ -2,9 +2,10 @@
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from functools import partial
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -23,29 +24,23 @@ class FinnhubAPIError(RuntimeError):
     """Raised when Finnhub returns an error or cannot be reached after retries."""
 
 
-def _parse_news_articles(
-    ticker: str,
-    raw_items: Any,
-    max_articles: int,
-) -> list[NewsArticle]:
-    """Normalize raw Finnhub company-news JSON into sorted NewsArticle models."""
+def _parse_news(ticker: str, raw_items: Any, max_articles: int) -> list[NewsArticle]:
+    """Normalize raw Finnhub company-news JSON into deduplicated, newest-first models."""
     if not isinstance(raw_items, list):
         return []
 
     articles: list[NewsArticle] = []
     seen_urls: set[str] = set()
-
     for item in raw_items:
         if not isinstance(item, dict):
             continue
         headline = str(item.get("headline") or "").strip()
         url = str(item.get("url") or "").strip()
-        timestamp = item.get("datetime")
         if not headline or not url or url in seen_urls:
             continue
         try:
-            published_at = datetime.fromtimestamp(int(timestamp), tz=UTC)
-        except (TypeError, ValueError, OSError):
+            published_at = datetime.fromtimestamp(int(item["datetime"]), tz=UTC)
+        except (KeyError, TypeError, ValueError, OSError):
             continue
 
         seen_urls.add(url)
@@ -60,67 +55,44 @@ def _parse_news_articles(
             )
         )
 
-    articles.sort(key=lambda article: article.published_at, reverse=True)
+    articles.sort(key=lambda a: a.published_at, reverse=True)
     return articles[:max_articles]
 
 
+@dataclass(kw_only=True)
 class FinnhubClient:
     """Async HTTP client for Finnhub ``/stock/peers`` and ``/company-news``."""
 
-    def __init__(
-        self,
-        *,
-        api_key: str | None = None,
-        cache: RedisCache | None = None,
-        snapshot_store: SnapshotStore | None = None,
-        mode: DataMode | None = None,
-        client: httpx.AsyncClient | None = None,
-        timeout_seconds: float = 10.0,
-        max_retries: int = 2,
-        backoff_base: float = 0.5,
-    ) -> None:
-        self._api_key = api_key
-        self._cache = cache
-        self._snapshot_store = snapshot_store
-        self._mode = mode
-        self._client = client
-        self._timeout_seconds = timeout_seconds
-        self._max_retries = max_retries
-        self._backoff_base = backoff_base
+    api_key: str | None = field(default=None, repr=False)
+    cache: RedisCache | None = None
+    snapshot_store: SnapshotStore | None = None
+    mode: DataMode | None = None
+    client: httpx.AsyncClient | None = None
+    timeout_seconds: float = 10.0
+    max_retries: int = 2
+    backoff_base: float = 0.5
 
     async def get_peers(
-        self,
-        ticker: str,
-        *,
-        max_peers: int = 5,
+        self, ticker: str, *, max_peers: int = 5
     ) -> tuple[list[str], SourceStatus]:
         """Fetch suggested sector peers, degrading gracefully on API failures."""
         norm_ticker = normalize_ticker(ticker)
-        settings = get_settings()
 
-        try:
-            peers = await get_or_fetch(
-                namespace="finnhub_peers",
-                key=norm_ticker,
-                value_type=list[str],
-                fetcher=partial(self._fetch_peers_live, norm_ticker, max_peers),
-                ttl_seconds=settings.cache_ttl_fundamentals_seconds,
-                mode=self._mode,
-                cache=self._cache,
-                snapshot_store=self._snapshot_store,
-            )
-        except SnapshotNotFoundError:
-            raise
-        except Exception as exc:
-            logger.warning("Finnhub peers fetch degraded for '%s': %s", norm_ticker, exc)
-            return [], SourceStatus(
-                source="finnhub_peers",
-                ticker=norm_ticker,
-                status="degraded",
-                error_message=str(exc),
-            )
+        async def fetch() -> list[str]:
+            raw = await self._get_json("/stock/peers", {"symbol": norm_ticker})
+            if not isinstance(raw, list):
+                raise FinnhubAPIError(f"Unexpected peers payload: {type(raw).__name__}")
+            peers = [normalize_ticker(s) for s in raw if isinstance(s, str) and s.strip()]
+            # Preserve Finnhub's relevance order while deduplicating and excluding self.
+            return list(dict.fromkeys(p for p in peers if p != norm_ticker))[:max_peers]
 
-        return peers, SourceStatus(source="finnhub_peers", ticker=norm_ticker, status="ok")
+        return await self._cached_fetch(
+            "finnhub_peers",
+            norm_ticker,
+            list[str],
+            get_settings().cache_ttl_fundamentals_seconds,
+            fetch,
+        )
 
     async def get_news(
         self,
@@ -132,124 +104,95 @@ class FinnhubClient:
     ) -> tuple[list[NewsArticle], SourceStatus]:
         """Fetch recent company news articles, degrading gracefully on failures."""
         norm_ticker = normalize_ticker(ticker)
-        settings = get_settings()
         end_date = as_of or datetime.now(UTC).date()
         start_date = end_date - timedelta(days=lookback_days)
 
+        async def fetch() -> list[NewsArticle]:
+            raw = await self._get_json(
+                "/company-news",
+                {"symbol": norm_ticker, "from": start_date.isoformat(), "to": end_date.isoformat()},
+            )
+            return _parse_news(norm_ticker, raw, max_articles)
+
+        return await self._cached_fetch(
+            "finnhub_news",
+            norm_ticker,
+            list[NewsArticle],
+            get_settings().cache_ttl_news_seconds,
+            fetch,
+        )
+
+    async def _cached_fetch(
+        self,
+        source: Literal["finnhub_peers", "finnhub_news"],
+        ticker: str,
+        value_type: Any,
+        ttl_seconds: int,
+        fetcher: Callable[[], Awaitable[Any]],
+    ) -> tuple[list[Any], SourceStatus]:
+        """Run ``get_or_fetch`` and turn live errors into a degraded SourceStatus."""
         try:
-            articles = await get_or_fetch(
-                namespace="finnhub_news",
-                key=norm_ticker,
-                value_type=list[NewsArticle],
-                fetcher=partial(
-                    self._fetch_news_live,
-                    norm_ticker,
-                    start_date,
-                    end_date,
-                    max_articles,
-                ),
-                ttl_seconds=settings.cache_ttl_news_seconds,
-                mode=self._mode,
-                cache=self._cache,
-                snapshot_store=self._snapshot_store,
+            data = await get_or_fetch(
+                namespace=source,
+                key=ticker,
+                value_type=value_type,
+                fetcher=fetcher,
+                ttl_seconds=ttl_seconds,
+                mode=self.mode,
+                cache=self.cache,
+                snapshot_store=self.snapshot_store,
             )
         except SnapshotNotFoundError:
             raise
         except Exception as exc:
-            logger.warning("Finnhub news fetch degraded for '%s': %s", norm_ticker, exc)
+            logger.warning("%s fetch degraded for '%s': %s", source, ticker, exc)
             return [], SourceStatus(
-                source="finnhub_news",
-                ticker=norm_ticker,
-                status="degraded",
-                error_message=str(exc),
+                source=source, ticker=ticker, status="degraded", error_message=str(exc)
             )
+        return data, SourceStatus(source=source, ticker=ticker, status="ok")
 
-        return articles, SourceStatus(source="finnhub_news", ticker=norm_ticker, status="ok")
-
-    # -----------------------------------------------------------------------
-    # Private live HTTP helpers
-    # -----------------------------------------------------------------------
-
-    def _resolve_api_key(self) -> str:
-        if self._api_key and self._api_key.strip():
-            return self._api_key.strip()
+    def _api_token(self) -> str:
+        if self.api_key and self.api_key.strip():
+            return self.api_key.strip()
         secret = get_settings().finnhub_api_key
-        if secret is None or not secret.get_secret_value().strip():
+        token = secret.get_secret_value().strip() if secret else ""
+        if not token:
             raise FinnhubAPIError("FINNHUB_API_KEY is not configured in .env.")
-        return secret.get_secret_value().strip()
-
-    async def _fetch_peers_live(self, ticker: str, max_peers: int) -> list[str]:
-        raw = await self._get_json("/stock/peers", {"symbol": ticker})
-        if not isinstance(raw, list):
-            raise FinnhubAPIError(f"Unexpected Finnhub peers payload type: {type(raw).__name__}")
-
-        seen: set[str] = set()
-        peers: list[str] = []
-        for entry in raw:
-            if not isinstance(entry, str) or not entry.strip():
-                continue
-            symbol = normalize_ticker(entry)
-            if symbol == ticker or symbol in seen:
-                continue
-            seen.add(symbol)
-            peers.append(symbol)
-            if len(peers) >= max_peers:
-                break
-        return peers
-
-    async def _fetch_news_live(
-        self,
-        ticker: str,
-        start_date: date,
-        end_date: date,
-        max_articles: int,
-    ) -> list[NewsArticle]:
-        raw = await self._get_json(
-            "/company-news",
-            {
-                "symbol": ticker,
-                "from": start_date.isoformat(),
-                "to": end_date.isoformat(),
-            },
-        )
-        return _parse_news_articles(ticker, raw, max_articles=max_articles)
+        return token
 
     async def _get_json(self, path: str, params: dict[str, Any]) -> Any:
-        """Execute a Finnhub GET request with retries on transient errors."""
+        """Use an injected HTTP client (tests) or open a short-lived one."""
+        if self.client is not None:
+            return await self._request_with_retries(self.client, path, params)
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            return await self._request_with_retries(client, path, params)
+
+    async def _request_with_retries(
+        self, client: httpx.AsyncClient, path: str, params: dict[str, Any]
+    ) -> Any:
+        """Retry transient 429/5xx/network errors; fail fast on permanent 4xx."""
         url = f"{FINNHUB_BASE_URL}{path}"
-        request_params = {**params, "token": self._resolve_api_key()}
-        owns_client = self._client is None
-        http_client = self._client or httpx.AsyncClient(timeout=self._timeout_seconds)
+        request_params = {**params, "token": self._api_token()}
 
-        last_error: Exception | None = None
-        try:
-            for attempt in range(self._max_retries + 1):
-                try:
-                    response = await http_client.get(
-                        url,
-                        params=request_params,
-                        timeout=self._timeout_seconds,
-                    )
-                    if response.status_code in _RETRYABLE_STATUS_CODES:
-                        raise FinnhubAPIError(
-                            f"Finnhub returned retryable HTTP {response.status_code} for {path}."
-                        )
-                    if response.status_code >= 400:
-                        # Fail fast on permanent client errors (e.g., 401 invalid API key).
-                        raise FinnhubAPIError(
-                            f"Finnhub returned HTTP {response.status_code} for {path}: {response.text[:200]}"
-                        )
+        for attempt in range(self.max_retries + 1):
+            try:
+                response = await client.get(
+                    url, params=request_params, timeout=self.timeout_seconds
+                )
+            except (httpx.TimeoutException, httpx.TransportError) as exc:
+                if attempt == self.max_retries:
+                    raise FinnhubAPIError(f"Finnhub request failed for {path}: {exc}") from exc
+            else:
+                if response.status_code < 400:
                     return response.json()
-                except (httpx.TimeoutException, httpx.TransportError, FinnhubAPIError) as exc:
-                    last_error = exc
-                    is_retryable = not isinstance(exc, FinnhubAPIError) or "retryable HTTP" in str(exc)
-                    if not is_retryable or attempt >= self._max_retries:
-                        break
-                    delay = self._backoff_base * (2**attempt)
-                    if delay > 0:
-                        await asyncio.sleep(delay)
-        finally:
-            if owns_client:
-                await http_client.aclose()
+                if response.status_code not in _RETRYABLE_STATUS_CODES:
+                    raise FinnhubAPIError(
+                        f"Finnhub HTTP {response.status_code} for {path}: {response.text[:200]}"
+                    )
+                if attempt == self.max_retries:
+                    raise FinnhubAPIError(f"Finnhub HTTP {response.status_code} for {path}.")
 
-        raise FinnhubAPIError(str(last_error) if last_error else f"Finnhub request failed for {path}.")
+            if self.backoff_base > 0:
+                await asyncio.sleep(self.backoff_base * (2**attempt))
+
+        raise FinnhubAPIError(f"Finnhub request failed for {path}.")

@@ -3,21 +3,17 @@
 from capital_compass.schemas.debate import Claim, DebateArgument, DebateSide, NumericClaim
 from capital_compass.schemas.evidence import (
     EvidenceItem,
-    SourceHealth,
-    SourceName,
     SourceStatus,
-    SourceType,
+    Ticker,
     normalize_ticker,
 )
 from capital_compass.schemas.report import (
     CitedPoint,
-    ComparisonDimension,
     DimensionComparison,
     FinalReport,
     HeadToHeadVerdict,
     RunTelemetry,
     SingleTickerVerdict,
-    VerdictAction,
 )
 from capital_compass.schemas.research import (
     FundamentalsBrief,
@@ -30,22 +26,18 @@ from capital_compass.schemas.research import (
     PricePoint,
     ResearchMode,
     ResearchPlan,
-    SentimentLabel,
     WebResearchBrief,
     WebSearchResult,
 )
 from capital_compass.schemas.verification import (
     HITLEscalationDecision,
-    IssueSeverity,
     VerificationIssue,
-    VerificationLayer,
     VerificationReport,
 )
 
 __all__ = [
     "CitedPoint",
     "Claim",
-    "ComparisonDimension",
     "DebateArgument",
     "DebateSide",
     "DimensionComparison",
@@ -57,7 +49,6 @@ __all__ = [
     "HITLPlanDecision",
     "HITLEscalationDecision",
     "HeadToHeadVerdict",
-    "IssueSeverity",
     "NewsArticle",
     "NewsBrief",
     "NumericClaim",
@@ -66,15 +57,10 @@ __all__ = [
     "ResearchMode",
     "ResearchPlan",
     "RunTelemetry",
-    "SentimentLabel",
     "SingleTickerVerdict",
-    "SourceHealth",
-    "SourceName",
     "SourceStatus",
-    "SourceType",
-    "VerdictAction",
+    "Ticker",
     "VerificationIssue",
-    "VerificationLayer",
     "VerificationReport",
     "WebResearchBrief",
     "WebSearchResult",
