@@ -1,22 +1,55 @@
-version: '3.8'
-
 services:
-  capital-compass:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: capital-compass
+  postgres:
+    image: postgres:16-alpine
+    container_name: capital-compass-postgres
     ports:
-      - "8501:8501"
+      - "5432:5432"
     environment:
-      # Required API keys (replace with your actual keys)
-      - ALPHAVANTAGE_API_KEY=${ALPHAVANTAGE_API_KEY}
-      - GROQ_API_KEY=${GROQ_API_KEY}
-      - TAVILY_API_KEY=${TAVILY_API_KEY}
-    restart: unless-stopped
+      POSTGRES_USER: ${POSTGRES_USER:-capital_compass}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-capital_compass}
+      POSTGRES_DB: ${POSTGRES_DB:-capital_compass}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8501/_stcore/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-capital_compass} -d ${POSTGRES_DB:-capital_compass}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: capital-compass-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  tensorzero-gateway:
+    image: tensorzero/gateway:latest
+    container_name: capital-compass-tensorzero
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./config:/app/config:ro
+    environment:
+      OPENCODE_GO_API_KEY: ${OPENCODE_GO_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    command: --config-file /app/config/tensorzero.toml
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
       start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:

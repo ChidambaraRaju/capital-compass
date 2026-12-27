@@ -1,0 +1,98 @@
+# ==============================================================================
+# TensorZero Gateway Configuration — Capital Compass v2
+#
+# Architecture:
+#   - Two logical model tiers: `fast_model` and `strong_model`.
+#   - Both initially route to DeepSeek V4.1 Flash 1214 on OpenCode Go.
+#   - To swap to Google Gemini later: uncomment the `gemini` provider blocks,
+#     set GEMINI_API_KEY in `.env`, and change `routing = ["gemini"]`
+#     (or `routing = ["opencode_go", "gemini"]` for automatic fallback).
+#
+# Tip: Verify exact live OpenCode Go model IDs anytime via:
+#   curl https://opencode.ai/inference/go/v1/models
+# ==============================================================================
+
+[gateway.observability]
+# Disable ClickHouse requirement for local development; we use Logfire + LangSmith.
+enabled = false
+
+# ------------------------------------------------------------------------------
+# Model Tier 1: Fast Model (Planner, Research Extraction, Layer 2 Fact-Checker)
+# ------------------------------------------------------------------------------
+[models.fast_model]
+routing = ["opencode_go"]
+
+[models.fast_model.providers.opencode_go]
+type = "openai"
+model_name = "deepseek-v4.1-flash"
+api_base = "https://opencode.ai/inference/go/openai/v1"
+api_key_location = "env::OPENCODE_GO_API_KEY"
+
+# Uncomment to swap or add fallback to Google Gemini API:
+# [models.fast_model.providers.gemini]
+# type = "google_ai_studio_gemini"
+# model_name = "gemini-2.5-flash"
+# api_key_location = "env::GEMINI_API_KEY"
+
+# ------------------------------------------------------------------------------
+# Model Tier 2: Strong Model (Adversarial Debate, Senior Advisor Synthesizer)
+# ------------------------------------------------------------------------------
+[models.strong_model]
+routing = ["opencode_go"]
+
+[models.strong_model.providers.opencode_go]
+type = "openai"
+model_name = "deepseek-v4.1-flash"
+api_base = "https://opencode.ai/inference/go/openai/v1"
+api_key_location = "env::OPENCODE_GO_API_KEY"
+
+# Uncomment to swap or add fallback to Google Gemini API:
+# [models.strong_model.providers.gemini]
+# type = "google_ai_studio_gemini"
+# model_name = "gemini-2.5-pro"
+# api_key_location = "env::GEMINI_API_KEY"
+
+# ------------------------------------------------------------------------------
+# TensorZero Functions (1 per agent role)
+# Invoked via OpenAI-compatible endpoint using:
+#   model="tensorzero::function_name::<function_name>"
+# ------------------------------------------------------------------------------
+[functions.planner]
+type = "chat"
+
+[functions.planner.variants.default]
+type = "chat_completion"
+model = "fast_model"
+temperature = 0.0
+
+[functions.research_analyst]
+type = "chat"
+
+[functions.research_analyst.variants.default]
+type = "chat_completion"
+model = "fast_model"
+temperature = 0.1
+
+[functions.debate_advocate]
+type = "chat"
+
+[functions.debate_advocate.variants.default]
+type = "chat_completion"
+model = "strong_model"
+temperature = 0.3
+
+[functions.fact_checker_judge]
+type = "chat"
+
+[functions.fact_checker_judge.variants.default]
+type = "chat_completion"
+model = "fast_model"
+temperature = 0.0
+
+[functions.senior_synthesizer]
+type = "chat"
+
+[functions.senior_synthesizer.variants.default]
+type = "chat_completion"
+model = "strong_model"
+temperature = 0.1
