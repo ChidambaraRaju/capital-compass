@@ -84,18 +84,18 @@ capital-compass/
 
 **Goal:** Typed schemas for all 5 stages, resilient async data clients (`yfinance`, Finnhub, Tavily), Redis TTL cache, deterministic Evidence Store registration, and Snapshot record/replay.
 
-- [ ] **2.1 Core Pydantic Schemas (`capital_compass/schemas/`)**
+- [x] **2.1 Core Pydantic Schemas (`capital_compass/schemas/`)**
   - `evidence.py` (`EvidenceItem`, `SourceStatus`), `research.py`, `debate.py`, `verification.py`, `report.py`.
-- [ ] **2.2 Redis TTL Cache & Snapshot Record/Replay (`capital_compass/data/cache.py`, `snapshots.py`)**
+- [x] **2.2 Redis TTL Cache & Snapshot Record/Replay (`capital_compass/data/cache.py`, `snapshots.py`)**
   - Async Redis wrapper serializing/deserializing Pydantic models with configurable TTLs (6h fundamentals, 1h news/web).
   - Record/replay mode (`LIVE | RECORD | REPLAY`) saving JSON snapshots for reproducible testing & Phase 4 evals.
-- [ ] **2.3 Deterministic Data Clients (`yfinance_client.py`, `finnhub_client.py`)**
+- [x] **2.3 Deterministic Data Clients (`yfinance_client.py`, `finnhub_client.py`)**
   - Async `yfinance` client (fundamentals, ratios, balance sheet, 1Y OHLCV) + plain Python peer-median calculator.
   - Async `httpx` Finnhub client (`/stock/peers`, `/company-news`) with timeouts, retries, and graceful `SourceStatus(status="degraded")` fallback.
-- [ ] **2.4 Tavily Client & Evidence Store Helpers (`tavily_client.py`, `evidence_store.py`)**
+- [x] **2.4 Tavily Client & Evidence Store Helpers (`tavily_client.py`, `evidence_store.py`)**
   - Async Tavily search wrapper with Redis cache and automatic `WEB-{TICKER}-XX` Evidence Store registration.
   - Deterministic Evidence ID builders (`FIN-{TICKER}-*`, `PEER-{TICKER}-*`, `NEWS-{TICKER}-*`, `WEB-{TICKER}-*`).
-- [ ] **Phase 2 Verification:**
+- [x] **Phase 2 Verification:**
   - Unit tests for all Pydantic schemas, peer-median math, cache hit/miss, snapshot replay, and graceful degradation when an API fails (`uv run pytest tests/unit/`).
 
 ---

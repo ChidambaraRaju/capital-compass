@@ -1,9 +1,12 @@
 """Application settings loaded from environment variables / .env."""
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DataMode = Literal["live", "record", "replay"]
 
 
 class Settings(BaseSettings):
@@ -23,9 +26,14 @@ class Settings(BaseSettings):
     opencode_go_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
 
-    # Market & Web Data Providers (Phase 2)
+    # Market & Web Data Providers, Caching & Snapshots (Phase 2)
     finnhub_api_key: SecretStr | None = None
     tavily_api_key: SecretStr | None = None
+    data_mode: DataMode = "live"
+    snapshot_dir: str = "data/snapshots"
+    cache_ttl_fundamentals_seconds: int = 21_600  # 6 hours
+    cache_ttl_news_seconds: int = 3_600  # 1 hour
+    cache_ttl_web_seconds: int = 3_600  # 1 hour
 
     # Local Infrastructure (PostgreSQL & Redis)
     postgres_user: str = "capital_compass"
