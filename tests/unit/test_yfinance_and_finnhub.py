@@ -108,8 +108,7 @@ async def test_yfinance_client_caches_and_replays_fundamentals(tmp_path: Path) -
     assert data is not None
     assert data.ticker == "NVDA"
     assert len(data.price_history_1y) == 2
-    assert data.peer_comparison is not None
-    assert data.peer_comparison.peer_medians == {"pe_ratio": 35.0, "gross_margin": 0.6}
+    assert data.peer_medians == {"pe_ratio": 35.0, "gross_margin": 0.6}
     assert sorted(calls) == ["AMD", "AVGO", "NVDA"]
 
     # Second call with the same peers hits Redis cache without invoking raw_fetcher.
@@ -147,8 +146,7 @@ async def test_yfinance_client_degrades_gracefully_on_failures() -> None:
     data, status = await client.get_fundamentals("NVDA", peer_tickers=["AMD", "BADPEER"])
     assert status.status == "ok"
     assert data is not None
-    assert data.peer_comparison is not None
-    assert [p.ticker for p in data.peer_comparison.peers] == ["AMD"]
+    assert [p.ticker for p in data.peers] == ["AMD"]
 
     # All requested peers fail -> target still returned, marked degraded.
     data_all_peers_fail, status_degraded = await client.get_fundamentals("NVDA", peer_tickers=["BADPEER"])

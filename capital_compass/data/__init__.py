@@ -8,7 +8,7 @@ from capital_compass.data.evidence_store import (
     register_news_evidence,
     register_web_evidence,
 )
-from capital_compass.data.finnhub_client import FinnhubAPIError, FinnhubClient
+from capital_compass.data.finnhub_client import FinnhubClient
 from capital_compass.data.snapshots import (
     SnapshotNotFoundError,
     SnapshotStore,
@@ -24,7 +24,6 @@ from capital_compass.data.yfinance_client import (
 )
 
 __all__ = [
-    "FinnhubAPIError",
     "FinnhubClient",
     "PEER_MEDIAN_FIELDS",
     "RedisCache",

@@ -82,10 +82,10 @@ def register_fundamentals_evidence(data: FundamentalsData) -> dict[str, Evidence
         )
 
     # 3. Sector peer medians
-    if data.peer_comparison and data.peer_comparison.peer_medians:
-        peers = ", ".join(p.ticker for p in data.peer_comparison.peers)
+    if data.peer_medians:
+        peers = ", ".join(p.ticker for p in data.peers)
         peer_note = f" ({peers})" if peers else ""
-        for field_name, median_val in data.peer_comparison.peer_medians.items():
+        for field_name, median_val in data.peer_medians.items():
             if field_name not in _METRICS:
                 continue
             suffix, label, kind = _METRICS[field_name]

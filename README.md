@@ -79,7 +79,7 @@ flowchart LR
 | Layer | Technology |
 | :--- | :--- |
 | **Language & Tooling** | Python 3.13+, `uv`, `pytest`, `pytest-asyncio` |
-| **Schemas & Settings** | Pydantic v2 (`TypeAdapter`, `Annotated` validators), `pydantic-settings` |
+| **Schemas & Settings** | Pydantic v2 (`TypeAdapter`), `pydantic-settings` |
 | **Orchestration** | LangGraph (async, `Send()` fan-out, `interrupt()`, `AsyncPostgresSaver`) |
 | **LLM Gateway** | TensorZero (`/openai/v1` via `langchain-openai`) |
 | **Market & Web Data** | `yfinance`, Finnhub (`httpx`), Tavily (`langchain-tavily`) |
@@ -119,12 +119,7 @@ capital-compass/
 ├── capital_compass/
 │   ├── config.py                       # Typed Pydantic Settings (.env)
 │   ├── llm.py                          # ChatOpenAI wrapper -> TensorZero /openai/v1
-│   ├── schemas/                        # Strict Pydantic v2 contracts for all 5 stages
-│   │   ├── evidence.py
-│   │   ├── research.py
-│   │   ├── debate.py
-│   │   ├── verification.py
-│   │   └── report.py
+│   ├── schemas.py                      # Flat Pydantic v2 models for all 5 stages
 │   └── data/                           # Async data layer, caching, snapshots & Evidence Store
 │       ├── cache.py
 │       ├── snapshots.py
@@ -133,7 +128,7 @@ capital-compass/
 │       ├── tavily_client.py
 │       └── evidence_store.py
 └── tests/
-    ├── unit/                           # Fast offline unit tests (29 passing)
+    ├── unit/                           # Fast offline unit tests
     └── integration/                    # Live TensorZero / Docker smoke tests
 ```
 

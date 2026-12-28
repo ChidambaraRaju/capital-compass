@@ -19,7 +19,6 @@ from capital_compass.schemas import (
     FundamentalsData,
     FundamentalsMetrics,
     NewsArticle,
-    PeerComparison,
     PricePoint,
     SourceStatus,
     WebSearchResult,
@@ -66,14 +65,11 @@ def test_register_fundamentals_and_peer_evidence_ids() -> None:
             pe_ratio=45.2,
             gross_margin=0.73,
         ),
-        peer_comparison=PeerComparison(
-            ticker="NVDA",
-            peers=[
-                FundamentalsMetrics(ticker="AMD", pe_ratio=38.0),
-                FundamentalsMetrics(ticker="AVGO", pe_ratio=32.0),
-            ],
-            peer_medians={"pe_ratio": 35.0, "gross_margin": 0.60},
-        ),
+        peers=[
+            FundamentalsMetrics(ticker="AMD", pe_ratio=38.0),
+            FundamentalsMetrics(ticker="AVGO", pe_ratio=32.0),
+        ],
+        peer_medians={"pe_ratio": 35.0, "gross_margin": 0.60},
         price_history_1y=[
             PricePoint(date="2025-12-26", open=100, high=101, low=99, close=100.0, volume=10),
             PricePoint(date="2026-12-26", open=139, high=141, low=138, close=140.0, volume=10),

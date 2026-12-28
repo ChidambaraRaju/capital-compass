@@ -23,12 +23,7 @@ capital-compass/
 │   ├── config.py                   # Pydantic Settings loading .env
 │   ├── prompts.py                  # Centralized agent prompts
 │   ├── llm.py                      # Thin ChatOpenAI wrapper pointing at TensorZero /openai/v1
-│   ├── schemas/
-│   │   ├── evidence.py             # EvidenceItem, SourceStatus
-│   │   ├── research.py             # ResearchPlan, FundamentalsBrief, NewsBrief, WebResearchBrief
-│   │   ├── debate.py               # Claim, NumericClaim, DebateArgument
-│   │   ├── verification.py         # VerificationIssue, VerificationReport, HITL decisions
-│   │   └── report.py               # SingleTickerVerdict, HeadToHeadVerdict, FinalReport
+│   ├── schemas.py                  # Flat Pydantic v2 models for all 5 stages
 │   ├── data/
 │   │   ├── cache.py                # Async Redis TTL cache
 │   │   ├── snapshots.py            # Frozen snapshot record / replay
@@ -84,8 +79,8 @@ capital-compass/
 
 **Goal:** Typed schemas for all 5 stages, resilient async data clients (`yfinance`, Finnhub, Tavily), Redis TTL cache, deterministic Evidence Store registration, and Snapshot record/replay.
 
-- [x] **2.1 Core Pydantic Schemas (`capital_compass/schemas/`)**
-  - `evidence.py` (`EvidenceItem`, `SourceStatus`), `research.py`, `debate.py`, `verification.py`, `report.py`.
+- [x] **2.1 Core Pydantic Schemas (`capital_compass/schemas.py`)**
+  - Single consolidated module covering Evidence Store, Stage 1–5 models (`EvidenceItem`, `SourceStatus`, `ResearchPlan`, `ResearchBrief`, `DebateArgument`, `VerificationReport`, `FinalReport`).
 - [x] **2.2 Redis TTL Cache & Snapshot Record/Replay (`capital_compass/data/cache.py`, `snapshots.py`)**
   - Async Redis wrapper serializing/deserializing Pydantic models with configurable TTLs (6h fundamentals, 1h news/web).
   - Record/replay mode (`LIVE | RECORD | REPLAY`) saving JSON snapshots for reproducible testing & Phase 4 evals.

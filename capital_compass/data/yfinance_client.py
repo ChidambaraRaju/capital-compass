@@ -15,7 +15,6 @@ from capital_compass.data.snapshots import SnapshotNotFoundError, SnapshotStore,
 from capital_compass.schemas import (
     FundamentalsData,
     FundamentalsMetrics,
-    PeerComparison,
     PricePoint,
     SourceStatus,
     normalize_ticker,
@@ -75,11 +74,7 @@ def compute_peer_medians(peers: list[FundamentalsMetrics]) -> dict[str, float]:
     """Compute exact peer medians in plain Python, ignoring missing values."""
     medians: dict[str, float] = {}
     for field in PEER_MEDIAN_FIELDS:
-        values: list[float] = []
-        for peer in peers:
-            val = getattr(peer, field)
-            if val is not None:
-                values.append(val)
+        values = [val for peer in peers if (val := getattr(peer, field)) is not None]
         if values:
             medians[field] = round(float(median(values)), 4)
     return medians
@@ -110,16 +105,17 @@ def _fetch_ticker_sync(ticker: str, include_history: bool = True) -> tuple[Funda
 
     history: list[PricePoint] = []
     for ts, row in df.iterrows():
-        open_p, high_p, low_p, close_p = (_to_float(row.get(col)) for col in ("Open", "High", "Low", "Close"))
-        if open_p is None or high_p is None or low_p is None or close_p is None:
+        ohlc = [_to_float(row.get(col)) for col in ("Open", "High", "Low", "Close")]
+        if any(val is None for val in ohlc):
             continue
+        open_p, high_p, low_p, close_p = (round(val, 4) for val in ohlc)  # type: ignore[arg-type]
         history.append(
             PricePoint(
                 date=str(ts)[:10],
-                open=round(open_p, 4),
-                high=round(high_p, 4),
-                low=round(low_p, 4),
-                close=round(close_p, 4),
+                open=open_p,
+                high=high_p,
+                low=low_p,
+                close=close_p,
                 volume=max(0, int(_to_float(row.get("Volume")) or 0)),
             )
         )
@@ -150,6 +146,29 @@ class YFinanceClient:
             timeout=self._timeout_seconds,
         )
 
+    async def _fetch_bundle(self, ticker: str, peers: list[str]) -> FundamentalsData:
+        """Fetch target metrics + 1Y history and all peer metrics concurrently."""
+        metrics, history = await self._fetch_one(ticker, include_history=True)
+        peer_results = await asyncio.gather(
+            *(self._fetch_one(symbol, include_history=False) for symbol in peers),
+            return_exceptions=True,
+        )
+
+        valid_peers: list[FundamentalsMetrics] = []
+        for symbol, res in zip(peers, peer_results, strict=True):
+            if isinstance(res, Exception):
+                logger.warning("Peer fetch failed for '%s': %s", symbol, res)
+            else:
+                valid_peers.append(res[0])
+
+        return FundamentalsData(
+            ticker=ticker,
+            metrics=metrics,
+            peers=valid_peers,
+            peer_medians=compute_peer_medians(valid_peers),
+            price_history_1y=history,
+        )
+
     async def get_fundamentals(
         self,
         ticker: str,
@@ -161,39 +180,12 @@ class YFinanceClient:
         # Include peers in the key so editing peers in HITL #1 never hits a stale bundle.
         key = f"{norm_ticker}__{'_'.join(peers)}" if peers else norm_ticker
 
-        async def fetch_live() -> FundamentalsData:
-            metrics, history = await self._fetch_one(norm_ticker, include_history=True)
-            if not peers:
-                return FundamentalsData(ticker=norm_ticker, metrics=metrics, price_history_1y=history)
-
-            results = await asyncio.gather(
-                *(self._fetch_one(symbol, include_history=False) for symbol in peers),
-                return_exceptions=True,
-            )
-            valid_peers: list[FundamentalsMetrics] = []
-            for symbol, res in zip(peers, results, strict=True):
-                if isinstance(res, Exception):
-                    logger.warning("Peer fetch failed for '%s': %s", symbol, res)
-                else:
-                    valid_peers.append(res[0])
-
-            return FundamentalsData(
-                ticker=norm_ticker,
-                metrics=metrics,
-                peer_comparison=PeerComparison(
-                    ticker=norm_ticker,
-                    peers=valid_peers,
-                    peer_medians=compute_peer_medians(valid_peers),
-                ),
-                price_history_1y=history,
-            )
-
         try:
             data = await get_or_fetch(
                 namespace="yfinance_fundamentals",
                 key=key,
                 value_type=FundamentalsData,
-                fetcher=fetch_live,
+                fetcher=lambda: self._fetch_bundle(norm_ticker, peers),
                 ttl_seconds=get_settings().cache_ttl_fundamentals_seconds,
                 mode=self._mode,
                 cache=self._cache,
@@ -210,7 +202,7 @@ class YFinanceClient:
                 error_message=str(exc) or type(exc).__name__,
             )
 
-        if peers and (data.peer_comparison is None or not data.peer_comparison.peers):
+        if peers and not data.peers:
             return data, SourceStatus(
                 source="yfinance",
                 ticker=norm_ticker,

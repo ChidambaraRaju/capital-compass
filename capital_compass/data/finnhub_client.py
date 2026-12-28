@@ -3,7 +3,6 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
@@ -18,10 +17,6 @@ logger = logging.getLogger(__name__)
 
 FINNHUB_BASE_URL = "https://finnhub.io/api/v1"
 _RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
-
-
-class FinnhubAPIError(RuntimeError):
-    """Raised when Finnhub returns an error or cannot be reached after retries."""
 
 
 def _parse_news(ticker: str, raw_items: Any, max_articles: int) -> list[NewsArticle]:
@@ -59,39 +54,43 @@ def _parse_news(ticker: str, raw_items: Any, max_articles: int) -> list[NewsArti
     return articles[:max_articles]
 
 
-@dataclass(kw_only=True)
 class FinnhubClient:
     """Async HTTP client for Finnhub ``/stock/peers`` and ``/company-news``."""
 
-    api_key: str | None = field(default=None, repr=False)
-    cache: RedisCache | None = None
-    snapshot_store: SnapshotStore | None = None
-    mode: DataMode | None = None
-    client: httpx.AsyncClient | None = None
-    timeout_seconds: float = 10.0
-    max_retries: int = 2
-    backoff_base: float = 0.5
+    def __init__(
+        self,
+        *,
+        api_key: str | None = None,
+        cache: RedisCache | None = None,
+        snapshot_store: SnapshotStore | None = None,
+        mode: DataMode | None = None,
+        client: httpx.AsyncClient | None = None,
+        timeout_seconds: float = 10.0,
+        max_retries: int = 2,
+        backoff_base: float = 0.5,
+    ) -> None:
+        self._api_key = api_key
+        self._cache = cache
+        self._snapshot_store = snapshot_store
+        self._mode = mode
+        self._client = client
+        self._timeout_seconds = timeout_seconds
+        self._max_retries = max_retries
+        self._backoff_base = backoff_base
 
-    async def get_peers(
-        self, ticker: str, *, max_peers: int = 5
-    ) -> tuple[list[str], SourceStatus]:
+    async def get_peers(self, ticker: str, *, max_peers: int = 5) -> tuple[list[str], SourceStatus]:
         """Fetch suggested sector peers, degrading gracefully on API failures."""
         norm_ticker = normalize_ticker(ticker)
 
         async def fetch() -> list[str]:
             raw = await self._get_json("/stock/peers", {"symbol": norm_ticker})
             if not isinstance(raw, list):
-                raise FinnhubAPIError(f"Unexpected peers payload: {type(raw).__name__}")
+                raise RuntimeError(f"Unexpected peers payload: {type(raw).__name__}")
             peers = [normalize_ticker(s) for s in raw if isinstance(s, str) and s.strip()]
-            # Preserve Finnhub's relevance order while deduplicating and excluding self.
             return list(dict.fromkeys(p for p in peers if p != norm_ticker))[:max_peers]
 
         return await self._cached_fetch(
-            "finnhub_peers",
-            norm_ticker,
-            list[str],
-            get_settings().cache_ttl_fundamentals_seconds,
-            fetch,
+            "finnhub_peers", norm_ticker, list[str], get_settings().cache_ttl_fundamentals_seconds, fetch
         )
 
     async def get_news(
@@ -115,11 +114,7 @@ class FinnhubClient:
             return _parse_news(norm_ticker, raw, max_articles)
 
         return await self._cached_fetch(
-            "finnhub_news",
-            norm_ticker,
-            list[NewsArticle],
-            get_settings().cache_ttl_news_seconds,
-            fetch,
+            "finnhub_news", norm_ticker, list[NewsArticle], get_settings().cache_ttl_news_seconds, fetch
         )
 
     async def _cached_fetch(
@@ -138,61 +133,45 @@ class FinnhubClient:
                 value_type=value_type,
                 fetcher=fetcher,
                 ttl_seconds=ttl_seconds,
-                mode=self.mode,
-                cache=self.cache,
-                snapshot_store=self.snapshot_store,
+                mode=self._mode,
+                cache=self._cache,
+                snapshot_store=self._snapshot_store,
             )
         except SnapshotNotFoundError:
             raise
         except Exception as exc:
             logger.warning("%s fetch degraded for '%s': %s", source, ticker, exc)
-            return [], SourceStatus(
-                source=source, ticker=ticker, status="degraded", error_message=str(exc)
-            )
+            return [], SourceStatus(source=source, ticker=ticker, status="degraded", error_message=str(exc))
         return data, SourceStatus(source=source, ticker=ticker, status="ok")
 
-    def _api_token(self) -> str:
-        if self.api_key and self.api_key.strip():
-            return self.api_key.strip()
-        secret = get_settings().finnhub_api_key
-        token = secret.get_secret_value().strip() if secret else ""
-        if not token:
-            raise FinnhubAPIError("FINNHUB_API_KEY is not configured in .env.")
-        return token
-
     async def _get_json(self, path: str, params: dict[str, Any]) -> Any:
-        """Use an injected HTTP client (tests) or open a short-lived one."""
-        if self.client is not None:
-            return await self._request_with_retries(self.client, path, params)
-        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-            return await self._request_with_retries(client, path, params)
+        """GET JSON from Finnhub, retrying transient 429/5xx/network errors."""
+        secret = get_settings().finnhub_api_key
+        token = (self._api_key or (secret.get_secret_value() if secret else "")).strip()
+        if not token:
+            raise RuntimeError("FINNHUB_API_KEY is not configured in .env.")
 
-    async def _request_with_retries(
-        self, client: httpx.AsyncClient, path: str, params: dict[str, Any]
-    ) -> Any:
-        """Retry transient 429/5xx/network errors; fail fast on permanent 4xx."""
         url = f"{FINNHUB_BASE_URL}{path}"
-        request_params = {**params, "token": self._api_token()}
+        query = {**params, "token": token}
+        client = self._client or httpx.AsyncClient(timeout=self._timeout_seconds)
 
-        for attempt in range(self.max_retries + 1):
-            try:
-                response = await client.get(
-                    url, params=request_params, timeout=self.timeout_seconds
-                )
-            except (httpx.TimeoutException, httpx.TransportError) as exc:
-                if attempt == self.max_retries:
-                    raise FinnhubAPIError(f"Finnhub request failed for {path}: {exc}") from exc
-            else:
-                if response.status_code < 400:
-                    return response.json()
-                if response.status_code not in _RETRYABLE_STATUS_CODES:
-                    raise FinnhubAPIError(
-                        f"Finnhub HTTP {response.status_code} for {path}: {response.text[:200]}"
-                    )
-                if attempt == self.max_retries:
-                    raise FinnhubAPIError(f"Finnhub HTTP {response.status_code} for {path}.")
+        try:
+            for attempt in range(self._max_retries + 1):
+                try:
+                    resp = await client.get(url, params=query, timeout=self._timeout_seconds)
+                except (httpx.TimeoutException, httpx.TransportError) as exc:
+                    if attempt == self._max_retries:
+                        raise RuntimeError(f"Finnhub request failed for {path}: {exc}") from exc
+                else:
+                    if resp.status_code < 400:
+                        return resp.json()
+                    if resp.status_code not in _RETRYABLE_STATUS_CODES or attempt == self._max_retries:
+                        raise RuntimeError(f"Finnhub HTTP {resp.status_code} for {path}: {resp.text[:200]}")
 
-            if self.backoff_base > 0:
-                await asyncio.sleep(self.backoff_base * (2**attempt))
+                if self._backoff_base > 0:
+                    await asyncio.sleep(self._backoff_base * (2**attempt))
 
-        raise FinnhubAPIError(f"Finnhub request failed for {path}.")
+            raise RuntimeError(f"Finnhub request failed for {path}.")
+        finally:
+            if self._client is None:
+                await client.aclose()
