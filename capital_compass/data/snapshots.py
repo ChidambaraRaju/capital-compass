@@ -16,13 +16,16 @@ class SnapshotNotFoundError(FileNotFoundError):
     """Raised in replay mode when no recorded snapshot exists for a key."""
 
 
-def _safe_stem(text: str) -> str:
-    """Turn a key into a safe filename stem, adding a short hash if altered."""
+def _to_safe_filename(text: str) -> str:
+    """Convert a key or namespace into a safe file/folder name (without extension)."""
     text = text.strip()
+    # Replace characters not allowed in file paths (like ':', '?', spaces) with '_'.
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", text).strip("_")
-    # Keep simple keys like "NVDA" readable; append a hash if characters were stripped or too long.
+    # If nothing changed and it's short (e.g. "NVDA"), keep the clean, readable name as-is.
     if cleaned and cleaned == text and len(cleaned) <= 80:
         return cleaned
+    # Otherwise, append a short SHA-256 hash of the original text so two different keys
+    # (e.g. "NVDA:risk?" and "NVDA:risk!") never map to the same filename.
     digest = hashlib.sha256(text.encode()).hexdigest()[:10]
     return f"{cleaned[:40] or 'item'}_{digest}"
 
@@ -34,7 +37,7 @@ class SnapshotStore:
         self.base_dir = Path(base_dir or get_settings().snapshot_dir)
 
     def path_for(self, namespace: str, key: str) -> Path:
-        return self.base_dir / _safe_stem(namespace.lower()) / f"{_safe_stem(key)}.json"
+        return self.base_dir / _to_safe_filename(namespace.lower()) / f"{_to_safe_filename(key)}.json"
 
     def exists(self, namespace: str, key: str) -> bool:
         return self.path_for(namespace, key).is_file()

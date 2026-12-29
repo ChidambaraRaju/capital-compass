@@ -74,7 +74,11 @@ def compute_peer_medians(peers: list[FundamentalsMetrics]) -> dict[str, float]:
     """Compute exact peer medians in plain Python, ignoring missing values."""
     medians: dict[str, float] = {}
     for field in PEER_MEDIAN_FIELDS:
-        values = [val for peer in peers if (val := getattr(peer, field)) is not None]
+        values: list[float] = []
+        for peer in peers:
+            val = getattr(peer, field)
+            if val is not None:
+                values.append(val)
         if values:
             medians[field] = round(float(median(values)), 4)
     return medians
