@@ -99,7 +99,7 @@ capital-compass/
 
 **Goal:** Complete end-to-end async LangGraph workflow supporting both **Single-Ticker** and **Head-to-Head** modes, `AsyncPostgresSaver` checkpointing, both HITL `interrupt()` gates, and Two-Layer Fact-Checking with targeted retries. *(Consult local `docs-langchain` & `reference-langchain` MCP servers before implementing each LangGraph API.)*
 
-- [ ] **3.1 State, Reducers & Prompts (`graph/state.py`, `prompts.py`)**
+- [x] **3.1 State, Reducers & Prompts (`graph/state.py`, `prompts.py`)**
   - `ResearchState` `TypedDict` with `merge_dicts` and `operator.add` reducers.
   - Centralized system/user prompts for all agents in `prompts.py`.
 - [ ] **3.2 Stage 1: Planner + HITL #1 (`graph/nodes/planner.py`)**

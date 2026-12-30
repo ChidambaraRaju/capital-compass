@@ -25,7 +25,7 @@
 1. **Single-Ticker Deep Dive** — fundamentals, automatic sector peer benchmarking, recent news sentiment, targeted web research, Bull vs. Bear adversarial debate, fact-checking, and a structured `Invest / Hold / Avoid` verdict.
 2. **Head-to-Head Peer Comparison** (e.g., `NVDA` vs `AMD`) — parallel research across both tickers, Advocate A vs. Advocate B debate, dimension-by-dimension comparison, and an evidence-cited winner verdict.
 
-> **Status:** **Phases 1 & 2 complete** (infrastructure, TensorZero gateway, Pydantic schemas, async data clients, fail-open Redis cache, frozen snapshots, and Evidence Store). See the [Build Roadmap](#build-roadmap) and [`PLAN.md`](PLAN.md) for full progress.
+> **Status:** **Phases 1 & 2 complete; Phase 3 in progress** (Batch 3.1 state, reducers, and centralized prompts done). See the [Build Roadmap](#build-roadmap) and [`PLAN.md`](PLAN.md) for full progress.
 
 ---
 
@@ -95,7 +95,7 @@ flowchart LR
 | :--- | :--- | :---: |
 | **Phase 1** | Foundation, `uv` setup, Docker Compose (Postgres, Redis, TensorZero), LLM client smoke test | ✅ Done |
 | **Phase 2** | Core Pydantic schemas, fail-open Redis cache, Snapshot record/replay, `yfinance`/`Finnhub`/`Tavily` clients, Evidence Store | ✅ Done |
-| **Phase 3** | LangGraph Multi-Agent Engine (Planner + HITL #1, Parallel Research, Debate, Two-Layer Fact-Checker + HITL #2, Synthesizer) | 🔜 Next |
+| **Phase 3** | LangGraph Multi-Agent Engine (Planner + HITL #1, Parallel Research, Debate, Two-Layer Fact-Checker + HITL #2, Synthesizer) | 🚧 In Progress (3.1 done) |
 | **Phase 4** | Logfire + LangSmith observability & 3-arm DeepEval ablation benchmark on frozen snapshots | 📋 Planned |
 | **Phase 5** | Async FastAPI backend, SSE streaming, HITL `/resume`, Redis rate limiting, Postgres report history | 📋 Planned |
 | **Phase 6** | React Frontend (Single/Compare dashboard, live SSE progress, HITL modals, 1Y charts, clickable citations) | 📋 Planned |
@@ -119,14 +119,17 @@ capital-compass/
 ├── capital_compass/
 │   ├── config.py                       # Typed Pydantic Settings (.env)
 │   ├── llm.py                          # ChatOpenAI wrapper -> TensorZero /openai/v1
+│   ├── prompts.py                      # Centralized Stage 1-5 agent prompts
 │   ├── schemas.py                      # Flat Pydantic v2 models for all 5 stages
-│   └── data/                           # Async data layer, caching, snapshots & Evidence Store
-│       ├── cache.py
-│       ├── snapshots.py
-│       ├── yfinance_client.py
-│       ├── finnhub_client.py
-│       ├── tavily_client.py
-│       └── evidence_store.py
+│   ├── data/                           # Async data layer, caching, snapshots & Evidence Store
+│   │   ├── cache.py
+│   │   ├── snapshots.py
+│   │   ├── yfinance_client.py
+│   │   ├── finnhub_client.py
+│   │   ├── tavily_client.py
+│   │   └── evidence_store.py
+│   └── graph/                          # LangGraph multi-agent engine (Phase 3)
+│       └── state.py                    # ResearchState, worker states & parallel-safe reducers
 └── tests/
     ├── unit/                           # Fast offline unit tests
     └── integration/                    # Live TensorZero / Docker smoke tests
