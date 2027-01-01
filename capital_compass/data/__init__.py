@@ -1,4 +1,4 @@
-"""Async data access layer: Redis TTL cache, frozen snapshots, market clients, and Evidence Store."""
+"""Async data access layer: Redis TTL cache, market clients, and Evidence Store."""
 
 from capital_compass.data.cache import RedisCache, make_cache_key
 from capital_compass.data.evidence_store import (
@@ -9,11 +9,6 @@ from capital_compass.data.evidence_store import (
     register_web_evidence,
 )
 from capital_compass.data.finnhub_client import FinnhubClient
-from capital_compass.data.snapshots import (
-    SnapshotNotFoundError,
-    SnapshotStore,
-    get_or_fetch,
-)
 from capital_compass.data.tavily_client import TavilyAPIError, TavilyClient
 from capital_compass.data.yfinance_client import (
     PEER_MEDIAN_FIELDS,
@@ -27,8 +22,6 @@ __all__ = [
     "FinnhubClient",
     "PEER_MEDIAN_FIELDS",
     "RedisCache",
-    "SnapshotNotFoundError",
-    "SnapshotStore",
     "TavilyAPIError",
     "TavilyClient",
     "YFinanceClient",
@@ -36,7 +29,6 @@ __all__ = [
     "compute_peer_medians",
     "extract_fundamentals_metrics",
     "format_evidence_for_prompt",
-    "get_or_fetch",
     "make_cache_key",
     "next_evidence_index",
     "register_fundamentals_evidence",

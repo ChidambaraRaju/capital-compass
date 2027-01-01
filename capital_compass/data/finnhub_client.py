@@ -8,9 +8,8 @@ from typing import Any, Literal
 
 import httpx
 
-from capital_compass.config import DataMode, get_settings
-from capital_compass.data.cache import RedisCache
-from capital_compass.data.snapshots import SnapshotNotFoundError, SnapshotStore, get_or_fetch
+from capital_compass.config import get_settings
+from capital_compass.data.cache import RedisCache, make_cache_key
 from capital_compass.schemas import NewsArticle, SourceStatus, normalize_ticker
 
 logger = logging.getLogger(__name__)
@@ -55,15 +54,13 @@ def _parse_news(ticker: str, raw_items: Any, max_articles: int) -> list[NewsArti
 
 
 class FinnhubClient:
-    """Async HTTP client for Finnhub ``/stock/peers`` and ``/company-news``."""
+    """Async HTTP client for Finnhub `/stock/peers` and `/company-news`."""
 
     def __init__(
         self,
         *,
         api_key: str | None = None,
         cache: RedisCache | None = None,
-        snapshot_store: SnapshotStore | None = None,
-        mode: DataMode | None = None,
         client: httpx.AsyncClient | None = None,
         timeout_seconds: float = 10.0,
         max_retries: int = 2,
@@ -71,8 +68,6 @@ class FinnhubClient:
     ) -> None:
         self._api_key = api_key
         self._cache = cache
-        self._snapshot_store = snapshot_store
-        self._mode = mode
         self._client = client
         self._timeout_seconds = timeout_seconds
         self._max_retries = max_retries
@@ -125,27 +120,18 @@ class FinnhubClient:
         ttl_seconds: int,
         fetcher: Callable[[], Awaitable[Any]],
     ) -> tuple[list[Any], SourceStatus]:
-        """Run ``get_or_fetch`` and turn live errors into a degraded SourceStatus."""
+        cache_key = make_cache_key(source, ticker)
         try:
-            data = await get_or_fetch(
-                namespace=source,
-                key=ticker,
-                value_type=value_type,
-                fetcher=fetcher,
-                ttl_seconds=ttl_seconds,
-                mode=self._mode,
-                cache=self._cache,
-                snapshot_store=self._snapshot_store,
-            )
-        except SnapshotNotFoundError:
-            raise
+            if self._cache is not None:
+                data = await self._cache.get_or_set(cache_key, value_type, ttl_seconds, fetcher)
+            else:
+                data = await fetcher()
         except Exception as exc:
             logger.warning("%s fetch degraded for '%s': %s", source, ticker, exc)
             return [], SourceStatus(source=source, ticker=ticker, status="degraded", error_message=str(exc))
         return data, SourceStatus(source=source, ticker=ticker, status="ok")
 
     async def _get_json(self, path: str, params: dict[str, Any]) -> Any:
-        """GET JSON from Finnhub, retrying transient 429/5xx/network errors."""
         secret = get_settings().finnhub_api_key
         token = (self._api_key or (secret.get_secret_value() if secret else "")).strip()
         if not token:

@@ -1,4 +1,4 @@
-"""Unit tests for Batch 3.1 LangGraph state reducers and centralized prompts."""
+"""Unit tests for LangGraph state reducers and centralized Single-Ticker prompts."""
 
 from capital_compass.graph.state import ResearchState, merge_dicts
 from capital_compass.prompts import (
@@ -24,14 +24,13 @@ from capital_compass.schemas import (
 
 def test_merge_dicts_merges_without_mutating_inputs() -> None:
     left = {"FIN-NVDA-PE": 45.2, "bull": "old"}
-    right = {"FIN-AMD-PE": 38.0, "bull": "revised"}
+    right = {"NEWS-NVDA-01": "headline", "bull": "revised"}
 
     merged = merge_dicts(left, right)
 
-    assert merged == {"FIN-NVDA-PE": 45.2, "FIN-AMD-PE": 38.0, "bull": "revised"}
-    # Original dicts remain untouched (important for LangGraph checkpoint immutability).
+    assert merged == {"FIN-NVDA-PE": 45.2, "NEWS-NVDA-01": "headline", "bull": "revised"}
     assert left == {"FIN-NVDA-PE": 45.2, "bull": "old"}
-    assert right == {"FIN-AMD-PE": 38.0, "bull": "revised"}
+    assert right == {"NEWS-NVDA-01": "headline", "bull": "revised"}
     assert merge_dicts(None, {"a": 1}) == {"a": 1}
     assert merge_dicts({"a": 1}, None) == {"a": 1}
     assert merge_dicts(None, None) == {}
@@ -40,19 +39,17 @@ def test_merge_dicts_merges_without_mutating_inputs() -> None:
 def test_research_state_exposes_expected_channels() -> None:
     keys = set(ResearchState.__annotations__.keys())
     expected = {
-        "mode",
-        "tickers",
+        "ticker",
         "plan",
         "evidence_store",
         "fundamentals_data",
-        "fundamentals_briefs",
-        "news_briefs",
-        "web_briefs",
+        "fundamentals_brief",
+        "news_brief",
+        "web_brief",
         "degraded_sources",
         "debate_arguments",
         "retry_count",
         "verification_report",
-        "escalation_decision",
         "warnings",
         "final_report",
     }
@@ -84,13 +81,13 @@ def test_prompt_builders_include_evidence_raw_values_and_retry_feedback() -> Non
     assert "[NEWS-NVDA-01]" in evidence_text
 
     planner_prompt = build_planner_user_prompt(
-        mode="compare",
-        tickers=["NVDA", "AMD"],
-        peers_by_ticker={"NVDA": ["AMD", "AVGO"], "AMD": ["NVDA", "INTC"]},
-        custom_question="Which has better data center margin durability?",
+        ticker="NVDA",
+        peers=["AMD", "AVGO"],
+        custom_question="How durable are data center margins?",
     )
-    assert "NVDA, AMD" in planner_prompt
-    assert "data center margin durability" in planner_prompt
+    assert "NVDA" in planner_prompt
+    assert "AMD, AVGO" in planner_prompt
+    assert "data center margins" in planner_prompt
 
     brief = ResearchBrief(
         ticker="NVDA",
@@ -100,13 +97,12 @@ def test_prompt_builders_include_evidence_raw_values_and_retry_feedback() -> Non
         risks=["Valuation multiple"],
         evidence_ids=["FIN-NVDA-GROSS-MARGIN"],
     )
-    briefs_text = format_briefs_section(["NVDA"], {"NVDA": brief}, {}, {})
-    assert "=== NVDA RESEARCH BRIEFS ===" in briefs_text
+    briefs_text = format_briefs_section(brief, None, None)
+    assert "[Fundamentals & Peers]" in briefs_text
     assert "73% gross margin" in briefs_text
 
-    system_prompt = build_debate_system_prompt("ticker_a_advocate", "NVDA", opponent_ticker="AMD")
-    assert "ADVOCATE for NVDA" in system_prompt
-    assert "AMD" in system_prompt
+    system_prompt = build_debate_system_prompt("bull", "NVDA")
+    assert "BULL analyst for NVDA" in system_prompt
 
     arg = DebateArgument(
         side="bull",
@@ -114,7 +110,7 @@ def test_prompt_builders_include_evidence_raw_values_and_retry_feedback() -> Non
         thesis="Strong moat.",
         claims=[Claim(statement="Gross margin is 73%.", evidence_ids=["FIN-NVDA-GROSS-MARGIN"])],
     )
-    plan = ResearchPlan(mode="single", tickers=["NVDA"], peers_by_ticker={"NVDA": ["AMD"]})
+    plan = ResearchPlan(ticker="NVDA", peers=["AMD"])
     feedback = [
         VerificationIssue(
             side="bull",
@@ -157,5 +153,5 @@ def test_prompt_builders_include_evidence_raw_values_and_retry_feedback() -> Non
         warnings=["Web research degraded."],
     )
     assert "1/1 (100%)" in synth_prompt
-    assert "tavily (NVDA)" in synth_prompt
+    assert "tavily: degraded" in synth_prompt
     assert "Web research degraded." in synth_prompt

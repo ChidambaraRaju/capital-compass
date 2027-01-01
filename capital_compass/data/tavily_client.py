@@ -7,10 +7,9 @@ from typing import Any
 from langchain_core.tools import BaseTool, tool
 from langchain_tavily import TavilySearch
 
-from capital_compass.config import DataMode, get_settings
-from capital_compass.data.cache import RedisCache
+from capital_compass.config import get_settings
+from capital_compass.data.cache import RedisCache, make_cache_key
 from capital_compass.data.evidence_store import format_evidence_for_prompt, register_web_evidence
-from capital_compass.data.snapshots import SnapshotNotFoundError, SnapshotStore, get_or_fetch
 from capital_compass.schemas import EvidenceItem, SourceStatus, WebSearchResult, normalize_ticker
 
 logger = logging.getLogger(__name__)
@@ -21,7 +20,6 @@ class TavilyAPIError(RuntimeError):
 
 
 def _parse_results(query: str, raw: Any, max_results: int) -> list[WebSearchResult]:
-    """Convert raw ``TavilySearch.ainvoke`` output into deduplicated WebSearchResult items."""
     if not isinstance(raw, dict):
         raise TavilyAPIError(f"Unexpected Tavily response type: {type(raw).__name__}")
     if raw.get("error"):
@@ -50,15 +48,13 @@ def _parse_results(query: str, raw: Any, max_results: int) -> list[WebSearchResu
 
 
 class TavilyClient:
-    """Async web search client backed by LangChain's official ``TavilySearch`` tool."""
+    """Async web search client backed by LangChain's `TavilySearch` tool."""
 
     def __init__(
         self,
         *,
         api_key: str | None = None,
         cache: RedisCache | None = None,
-        snapshot_store: SnapshotStore | None = None,
-        mode: DataMode | None = None,
         max_results: int = 5,
         topic: str = "finance",
         search_depth: str = "basic",
@@ -67,8 +63,6 @@ class TavilyClient:
     ) -> None:
         self._api_key = api_key
         self._cache = cache
-        self._snapshot_store = snapshot_store
-        self._mode = mode
         self._max_results = max_results
         self._topic = topic
         self._search_depth = search_depth
@@ -76,7 +70,6 @@ class TavilyClient:
         self._search_tool = search_tool
 
     def _build_search_tool(self, max_results: int, topic: str) -> Any:
-        """Return the injected tool (tests) or a live ``TavilySearch`` instance."""
         if self._search_tool is not None:
             return self._search_tool
 
@@ -100,7 +93,7 @@ class TavilyClient:
         max_results: int | None = None,
         topic: str | None = None,
     ) -> tuple[list[WebSearchResult], SourceStatus]:
-        """Run a cached/snapshot-aware web search, degrading gracefully on errors."""
+        """Run a Redis-cached web search, degrading gracefully on errors."""
         norm_ticker = normalize_ticker(ticker)
         cleaned_query = " ".join(query.split())
         if not cleaned_query:
@@ -110,6 +103,7 @@ class TavilyClient:
 
         limit = max_results or self._max_results
         active_topic = topic or self._topic
+        cache_key = make_cache_key("tavily_web", norm_ticker, cleaned_query.lower())
 
         async def fetch_live() -> list[WebSearchResult]:
             lc_tool = self._build_search_tool(limit, active_topic)
@@ -120,18 +114,15 @@ class TavilyClient:
             return _parse_results(cleaned_query, raw, limit)
 
         try:
-            results = await get_or_fetch(
-                namespace="tavily_web",
-                key=f"{norm_ticker}:{cleaned_query.lower()}",
-                value_type=list[WebSearchResult],
-                fetcher=fetch_live,
-                ttl_seconds=get_settings().cache_ttl_web_seconds,
-                mode=self._mode,
-                cache=self._cache,
-                snapshot_store=self._snapshot_store,
-            )
-        except SnapshotNotFoundError:
-            raise
+            if self._cache is not None:
+                results = await self._cache.get_or_set(
+                    cache_key,
+                    list[WebSearchResult],
+                    get_settings().cache_ttl_web_seconds,
+                    fetch_live,
+                )
+            else:
+                results = await fetch_live()
         except Exception as exc:
             logger.warning("Tavily search degraded for '%s' (%s): %s", norm_ticker, cleaned_query, exc)
             return [], SourceStatus(
@@ -151,15 +142,14 @@ class TavilyClient:
         *,
         max_calls: int = 3,
     ) -> BaseTool:
-        """Create a LangChain ``@tool`` capped at ``max_calls`` that registers WEB evidence."""
+        """Create a LangChain `@tool` capped at `max_calls` that registers WEB evidence."""
         norm_ticker = normalize_ticker(ticker)
         calls_used = 0
 
         @tool("web_search")
         async def web_search(query: str) -> str:
-            """Search the web for recent analyst consensus, upgrades/downgrades,
-            earnings takeaways, or forward-looking risks for the target stock.
-            Returns grounded snippets prefixed with Evidence IDs to cite.
+            """Search the web for analyst consensus, upgrades/downgrades, earnings takeaways,
+            or forward-looking risks for the target stock. Returns snippets with Evidence IDs.
             """
             nonlocal calls_used
             if calls_used >= max_calls:

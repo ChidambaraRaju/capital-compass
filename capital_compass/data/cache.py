@@ -1,6 +1,7 @@
 """Fail-open async Redis TTL cache for typed Pydantic models."""
 
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
@@ -40,11 +41,7 @@ class RedisCache:
             raw = await self.client.get(key)
             if raw is None:
                 return None
-            # Why TypeAdapter instead of BaseModel.model_validate_json():
-            # Some callers cache a single Pydantic model (e.g. FundamentalsData), while
-            # others cache containers (e.g. list[NewsArticle], list[str]) which don't have
-            # `.model_validate_json()`. TypeAdapter handles both uniformly and restores
-            # nested models and types like `datetime` from JSON.
+            # TypeAdapter handles both single Pydantic models and containers like list[NewsArticle].
             return TypeAdapter(value_type).validate_json(raw)
         except (RedisError, OSError, ValidationError) as exc:
             logger.warning("Redis GET failed for '%s': %s", key, exc)
@@ -58,8 +55,6 @@ class RedisCache:
         value_type: Any | None = None,
     ) -> bool:
         """Serialize `value` to JSON and store it with a TTL. Returns False if Redis is down."""
-        # Serialize outside `try` so programming bugs (unserializable objects) fail loudly,
-        # while Redis outages fail open. TypeAdapter handles both BaseModels and list[...] containers.
         payload = TypeAdapter(value_type or Any).dump_json(value).decode("utf-8")
         try:
             await self.client.set(key, payload, ex=ttl_seconds)
@@ -84,3 +79,18 @@ class RedisCache:
         except (RedisError, OSError) as exc:
             logger.warning("Redis PING failed: %s", exc)
             return False
+
+    async def get_or_set(
+        self,
+        key: str,
+        value_type: Any,
+        ttl_seconds: int,
+        fetcher: Callable[[], Awaitable[Any]],
+    ) -> Any:
+        """Return cached value if present; otherwise call `fetcher()` and cache the result."""
+        cached = await self.get(key, value_type)
+        if cached is not None:
+            return cached
+        value = await fetcher()
+        await self.set(key, value, ttl_seconds=ttl_seconds, value_type=value_type)
+        return value

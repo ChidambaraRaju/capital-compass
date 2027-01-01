@@ -1,4 +1,4 @@
-"""Unit tests for the consolidated Pydantic schemas in capital_compass/schemas.py."""
+"""Unit tests for the simplified Single-Ticker Pydantic schemas."""
 
 from datetime import UTC, datetime
 
@@ -8,20 +8,16 @@ from pydantic import ValidationError
 from capital_compass.schemas import (
     Claim,
     DebateArgument,
-    DimensionComparison,
     EvidenceItem,
     FinalReport,
     FundamentalsData,
     FundamentalsMetrics,
-    HITLEscalationDecision,
     HITLPlanDecision,
-    HeadToHeadVerdict,
     NewsArticle,
     NumericClaim,
     PricePoint,
     ResearchBrief,
     ResearchPlan,
-    SingleTickerVerdict,
     SourceStatus,
     VerificationIssue,
     VerificationReport,
@@ -54,13 +50,8 @@ def test_evidence_item_and_source_status_round_trip() -> None:
 
 
 def test_stage1_and_stage2_models() -> None:
-    plan = ResearchPlan(
-        mode="single",
-        tickers=["NVDA"],
-        peers_by_ticker={"NVDA": ["AMD", "INTC"]},
-        focus_areas=["AI data center demand"],
-    )
-    assert plan.peers_by_ticker["NVDA"] == ["AMD", "INTC"]
+    plan = ResearchPlan(ticker="NVDA", peers=["AMD", "INTC"], focus_areas=["AI data center demand"])
+    assert plan.peers == ["AMD", "INTC"]
     assert HITLPlanDecision(action="approve").action == "approve"
 
     bundle = FundamentalsData(
@@ -106,7 +97,7 @@ def test_stage1_and_stage2_models() -> None:
         ResearchBrief(ticker="NVDA", area="news", summary="Out of bounds", sentiment_score=1.5)
 
 
-def test_debate_argument_and_verification_models() -> None:
+def test_debate_verification_and_final_report_models() -> None:
     arg = DebateArgument(
         side="bull",
         ticker="NVDA",
@@ -121,11 +112,10 @@ def test_debate_argument_and_verification_models() -> None:
     )
     assert len(arg.claims) == 1
 
-    # Claims must cite at least one Evidence ID.
     with pytest.raises(ValidationError):
         Claim(statement="Uncited claim", evidence_ids=[])
 
-    report = VerificationReport(
+    verification = VerificationReport(
         passed=False,
         total_claims=4,
         verified_claims=3,
@@ -143,46 +133,18 @@ def test_debate_argument_and_verification_models() -> None:
             )
         ],
     )
-    assert not report.passed
-    assert HITLEscalationDecision(action="drop_unverified").action == "drop_unverified"
+    assert not verification.passed
 
-
-def test_final_report_single_and_compare_round_trip() -> None:
-    single_report = FinalReport(
-        mode="single",
-        tickers=["NVDA"],
-        single_verdict=SingleTickerVerdict(
-            ticker="NVDA",
-            verdict="Invest",
-            confidence=82,
-            time_horizon="12-18 months",
-            executive_summary="Compelling growth backed by strong margins.",
-            key_drivers=["73% gross margin [FIN-NVDA-GROSS-MARGIN]"],
-            bull_summary="Dominant AI ecosystem.",
-            bear_summary="Premium valuation.",
-            evidence_ids=["FIN-NVDA-GROSS-MARGIN"],
-        ),
+    report = FinalReport(
+        ticker="NVDA",
+        verdict="Invest",
+        confidence=82,
+        time_horizon="12-18 months",
+        executive_summary="Compelling growth backed by strong margins.",
+        key_drivers=["73% gross margin [FIN-NVDA-GROSS-MARGIN]"],
+        bull_summary="Dominant AI ecosystem.",
+        bear_summary="Premium valuation.",
+        evidence_ids=["FIN-NVDA-GROSS-MARGIN"],
+        verification_summary=verification,
     )
-    assert FinalReport.model_validate_json(single_report.model_dump_json()) == single_report
-
-    compare_report = FinalReport(
-        mode="compare",
-        tickers=["NVDA", "AMD"],
-        head_to_head_verdict=HeadToHeadVerdict(
-            tickers=["NVDA", "AMD"],
-            winner="NVDA",
-            confidence=76,
-            executive_summary="NVDA leads on margins and growth.",
-            dimension_comparisons=[
-                DimensionComparison(
-                    dimension="Valuation",
-                    winner="AMD",
-                    rationale="Lower trailing P/E.",
-                    evidence_ids=["FIN-AMD-PE", "FIN-NVDA-PE"],
-                )
-            ],
-            investor_fit={"NVDA": "High-conviction AI leaders", "AMD": "Relative value"},
-            evidence_ids=["FIN-AMD-PE", "FIN-NVDA-PE"],
-        ),
-    )
-    assert FinalReport.model_validate_json(compare_report.model_dump_json()) == compare_report
+    assert FinalReport.model_validate_json(report.model_dump_json()) == report

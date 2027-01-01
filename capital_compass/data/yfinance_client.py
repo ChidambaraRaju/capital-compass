@@ -9,9 +9,8 @@ from typing import Any
 
 import yfinance as yf
 
-from capital_compass.config import DataMode, get_settings
-from capital_compass.data.cache import RedisCache
-from capital_compass.data.snapshots import SnapshotNotFoundError, SnapshotStore, get_or_fetch
+from capital_compass.config import get_settings
+from capital_compass.data.cache import RedisCache, make_cache_key
 from capital_compass.schemas import (
     FundamentalsData,
     FundamentalsMetrics,
@@ -22,7 +21,6 @@ from capital_compass.schemas import (
 
 logger = logging.getLogger(__name__)
 
-# FundamentalsMetrics field -> Yahoo Finance `ticker.info` key.
 _NUMERIC_FIELD_MAP: dict[str, str] = {
     "market_cap": "marketCap",
     "pe_ratio": "trailingPE",
@@ -47,7 +45,6 @@ PEER_MEDIAN_FIELDS: tuple[str, ...] = (
 
 
 def _to_float(value: Any) -> float | None:
-    """Convert a raw Yahoo Finance value to a finite float, or None."""
     if value is None or isinstance(value, bool):
         return None
     try:
@@ -58,7 +55,7 @@ def _to_float(value: Any) -> float | None:
 
 
 def extract_fundamentals_metrics(ticker: str, info: dict[str, Any]) -> FundamentalsMetrics:
-    """Map Yahoo Finance ``ticker.info`` into a typed FundamentalsMetrics model."""
+    """Map Yahoo Finance `ticker.info` into a typed FundamentalsMetrics model."""
     return FundamentalsMetrics(
         ticker=normalize_ticker(ticker),
         company_name=info.get("shortName") or info.get("longName"),
@@ -74,11 +71,7 @@ def compute_peer_medians(peers: list[FundamentalsMetrics]) -> dict[str, float]:
     """Compute exact peer medians in plain Python, ignoring missing values."""
     medians: dict[str, float] = {}
     for field in PEER_MEDIAN_FIELDS:
-        values: list[float] = []
-        for peer in peers:
-            val = getattr(peer, field)
-            if val is not None:
-                values.append(val)
+        values = [val for peer in peers if (val := getattr(peer, field)) is not None]
         if values:
             medians[field] = round(float(median(values)), 4)
     return medians
@@ -93,7 +86,7 @@ def compute_one_year_return(price_history: list[PricePoint]) -> float | None:
 
 
 def _fetch_ticker_sync(ticker: str, include_history: bool = True) -> tuple[FundamentalsMetrics, list[PricePoint]]:
-    """Blocking yfinance call (always run inside ``asyncio.to_thread``)."""
+    """Blocking yfinance call (always run inside `asyncio.to_thread`)."""
     norm_ticker = normalize_ticker(ticker)
     yf_ticker = yf.Ticker(norm_ticker)
     metrics = extract_fundamentals_metrics(norm_ticker, yf_ticker.info or {})
@@ -133,14 +126,10 @@ class YFinanceClient:
         self,
         *,
         cache: RedisCache | None = None,
-        snapshot_store: SnapshotStore | None = None,
-        mode: DataMode | None = None,
         timeout_seconds: float = 20.0,
         raw_fetcher: Callable[[str, bool], tuple[FundamentalsMetrics, list[PricePoint]]] = _fetch_ticker_sync,
     ) -> None:
         self._cache = cache
-        self._snapshot_store = snapshot_store
-        self._mode = mode
         self._timeout_seconds = timeout_seconds
         self._raw_fetcher = raw_fetcher
 
@@ -151,7 +140,6 @@ class YFinanceClient:
         )
 
     async def _fetch_bundle(self, ticker: str, peers: list[str]) -> FundamentalsData:
-        """Fetch target metrics + 1Y history and all peer metrics concurrently."""
         metrics, history = await self._fetch_one(ticker, include_history=True)
         peer_results = await asyncio.gather(
             *(self._fetch_one(symbol, include_history=False) for symbol in peers),
@@ -181,22 +169,19 @@ class YFinanceClient:
         """Fetch target fundamentals, 1Y history, and peer medians with graceful degradation."""
         norm_ticker = normalize_ticker(ticker)
         peers = sorted({normalize_ticker(p) for p in (peer_tickers or [])} - {norm_ticker})
-        # Include peers in the key so editing peers in HITL #1 never hits a stale bundle.
-        key = f"{norm_ticker}__{'_'.join(peers)}" if peers else norm_ticker
+        key_part = f"{norm_ticker}__{'_'.join(peers)}" if peers else norm_ticker
+        cache_key = make_cache_key("yfinance_fundamentals", key_part)
 
         try:
-            data = await get_or_fetch(
-                namespace="yfinance_fundamentals",
-                key=key,
-                value_type=FundamentalsData,
-                fetcher=lambda: self._fetch_bundle(norm_ticker, peers),
-                ttl_seconds=get_settings().cache_ttl_fundamentals_seconds,
-                mode=self._mode,
-                cache=self._cache,
-                snapshot_store=self._snapshot_store,
-            )
-        except SnapshotNotFoundError:
-            raise
+            if self._cache is not None:
+                data = await self._cache.get_or_set(
+                    cache_key,
+                    FundamentalsData,
+                    get_settings().cache_ttl_fundamentals_seconds,
+                    lambda: self._fetch_bundle(norm_ticker, peers),
+                )
+            else:
+                data = await self._fetch_bundle(norm_ticker, peers)
         except Exception as exc:
             logger.warning("yfinance fetch failed for '%s': %s", norm_ticker, exc)
             return None, SourceStatus(

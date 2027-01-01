@@ -1,4 +1,4 @@
-"""LangGraph state schemas and parallel-safe reducers for Capital Compass v2."""
+"""LangGraph state schema and parallel-safe reducers for Capital Compass v2."""
 
 import operator
 from typing import Annotated, TypeVar
@@ -11,12 +11,9 @@ from capital_compass.schemas import (
     EvidenceItem,
     FinalReport,
     FundamentalsData,
-    HITLEscalationDecision,
     ResearchBrief,
-    ResearchMode,
     ResearchPlan,
     SourceStatus,
-    VerificationIssue,
     VerificationReport,
 )
 
@@ -28,9 +25,8 @@ def merge_dicts(left: dict[K, V] | None, right: dict[K, V] | None) -> dict[K, V]
     """Parallel-safe reducer that merges two dicts without mutating either input.
 
     Used by LangGraph whenever concurrent branches write to the same dict channel:
-    - Stage 2 fan-out merges ticker-prefixed EvidenceItems and per-ticker briefs.
-    - Stage 3 fan-out merges Bull/Bear (or Advocate A/B) arguments, and targeted
-      retries from Stage 4 overwrite only the failing side's entry.
+    - Stage 2 parallel nodes merge their Evidence Store cards into `evidence_store`.
+    - Stage 3 parallel Bull/Bear nodes (and Stage 4 targeted retries) merge into `debate_arguments`.
     """
     merged: dict[K, V] = {}
     if left:
@@ -41,64 +37,32 @@ def merge_dicts(left: dict[K, V] | None, right: dict[K, V] | None) -> dict[K, V]
 
 
 class ResearchState(TypedDict, total=False):
-    """Shared state passed across all 5 stages of the LangGraph workflow.
-
-    Scalar keys use LangGraph's default last-write-wins behavior; dict/list keys
-    written by concurrent `Send()` branches declare explicit reducers.
-    """
+    """Shared state passed across all 5 stages of the LangGraph workflow."""
 
     # --- Run inputs & control flags ---
-    mode: ResearchMode
-    tickers: list[str]
+    ticker: str
     custom_question: str | None
     auto_approve: bool
     cancelled: bool
 
-    # --- Stage 1: Planner & HITL #1 ---
+    # --- Stage 1: Planner & HITL Plan Approval ---
     plan: ResearchPlan | None
 
-    # --- Stage 2: Parallel Research outputs (keyed by ticker or Evidence ID) ---
+    # --- Stage 2: Parallel Research outputs ---
     evidence_store: Annotated[dict[str, EvidenceItem], merge_dicts]
-    fundamentals_data: Annotated[dict[str, FundamentalsData], merge_dicts]
-    fundamentals_briefs: Annotated[dict[str, ResearchBrief], merge_dicts]
-    news_briefs: Annotated[dict[str, ResearchBrief], merge_dicts]
-    web_briefs: Annotated[dict[str, ResearchBrief], merge_dicts]
+    fundamentals_data: FundamentalsData | None
+    fundamentals_brief: ResearchBrief | None
+    news_brief: ResearchBrief | None
+    web_brief: ResearchBrief | None
     degraded_sources: Annotated[list[SourceStatus], operator.add]
 
-    # --- Stage 3: Adversarial Debate (keyed by DebateSide) ---
+    # --- Stage 3: Adversarial Debate (Bull vs Bear) ---
     debate_arguments: Annotated[dict[DebateSide, DebateArgument], merge_dicts]
 
-    # --- Stage 4: Two-Layer Fact-Checker, Retry Loop & HITL #2 ---
+    # --- Stage 4: Two-Layer Fact-Checker & Targeted Retry ---
     retry_count: int
     verification_report: VerificationReport | None
-    escalation_decision: HITLEscalationDecision | None
     warnings: Annotated[list[str], operator.add]
 
     # --- Stage 5: Senior Advisor Synthesizer ---
     final_report: FinalReport | None
-
-
-class ResearchTaskState(TypedDict, total=False):
-    """Private input passed to each Stage 2 worker via LangGraph `Send()`."""
-
-    ticker: str
-    peers: list[str]
-    focus_areas: list[str]
-    custom_question: str | None
-    mode: ResearchMode
-
-
-class DebateTaskState(TypedDict, total=False):
-    """Private input passed to each Stage 3 debate worker via LangGraph `Send()`."""
-
-    side: DebateSide
-    ticker: str
-    opponent_ticker: str | None
-    mode: ResearchMode
-    plan: ResearchPlan
-    fundamentals_briefs: dict[str, ResearchBrief]
-    news_briefs: dict[str, ResearchBrief]
-    web_briefs: dict[str, ResearchBrief]
-    evidence_store: dict[str, EvidenceItem]
-    feedback: list[VerificationIssue]
-    previous_argument: DebateArgument | None

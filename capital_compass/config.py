@@ -1,12 +1,9 @@
 """Application settings loaded from environment variables / .env."""
 
 from functools import lru_cache
-from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-DataMode = Literal["live", "record", "replay"]
 
 
 class Settings(BaseSettings):
@@ -26,11 +23,9 @@ class Settings(BaseSettings):
     opencode_go_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
 
-    # Market & Web Data Providers, Caching & Snapshots (Phase 2)
+    # Market & Web Data Providers + Redis TTLs
     finnhub_api_key: SecretStr | None = None
     tavily_api_key: SecretStr | None = None
-    data_mode: DataMode = "live"
-    snapshot_dir: str = "data/snapshots"
     cache_ttl_fundamentals_seconds: int = 21_600  # 6 hours
     cache_ttl_news_seconds: int = 3_600  # 1 hour
     cache_ttl_web_seconds: int = 3_600  # 1 hour
@@ -40,15 +35,14 @@ class Settings(BaseSettings):
     postgres_password: str = "capital_compass"
     postgres_db: str = "capital_compass"
     database_url: str = (
-        "postgresql+psycopg://capital_compass:capital_compass@localhost:5432/capital_compass"
+        "postgresql://capital_compass:capital_compass@localhost:5432/capital_compass"
     )
     redis_url: str = "redis://localhost:6379/0"
 
-    # Observability (Phase 4)
+    # Observability (LangSmith works automatically via env vars)
     langsmith_tracing: bool = False
     langsmith_api_key: SecretStr | None = None
     langsmith_project: str = "capital-compass-v2"
-    logfire_token: SecretStr | None = None
 
     @property
     def tensorzero_openai_base_url(self) -> str:

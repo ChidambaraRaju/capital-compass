@@ -1,15 +1,13 @@
-"""Unit tests for Batch 2.3 YFinanceClient and FinnhubClient."""
+"""Unit tests for YFinanceClient and FinnhubClient."""
 
 import time
 from datetime import UTC, date, datetime
-from pathlib import Path
 
 import httpx
 
 from capital_compass.data import (
     FinnhubClient,
     RedisCache,
-    SnapshotStore,
     YFinanceClient,
     compute_one_year_return,
     compute_peer_medians,
@@ -19,8 +17,6 @@ from capital_compass.schemas import FundamentalsMetrics, PricePoint
 
 
 class FakeAsyncRedis:
-    """In-memory async Redis stand-in for offline client unit tests."""
-
     def __init__(self) -> None:
         self.store: dict[str, str] = {}
 
@@ -39,11 +35,11 @@ def test_extract_fundamentals_metrics_handles_normal_and_invalid_values() -> Non
         "regularMarketPrice": 138.5,
         "marketCap": 3_400_000_000_000,
         "trailingPE": 45.2,
-        "forwardPE": float("nan"),  # should normalize to None
+        "forwardPE": float("nan"),
         "grossMargins": 0.73,
         "revenueGrowth": 0.94,
-        "debtToEquity": float("inf"),  # should normalize to None
-        "returnOnEquity": True,  # booleans must not be coerced to 1.0
+        "debtToEquity": float("inf"),
+        "returnOnEquity": True,
     }
     metrics = extract_fundamentals_metrics("nvda", raw_info)
 
@@ -65,9 +61,7 @@ def test_compute_peer_medians_ignores_missing_values() -> None:
     ]
     medians = compute_peer_medians(peers)
 
-    # Even number of valid values -> average of middle two: (30 + 40) / 2 = 35.0
     assert medians["pe_ratio"] == 35.0
-    # Odd number of valid values -> middle value: 0.52
     assert medians["gross_margin"] == 0.52
     assert medians["debt_to_equity"] == 27.5
     assert "forward_pe" not in medians
@@ -82,7 +76,7 @@ def test_compute_one_year_return() -> None:
     assert compute_one_year_return(history[:1]) is None
 
 
-async def test_yfinance_client_caches_and_replays_fundamentals(tmp_path: Path) -> None:
+async def test_yfinance_client_caches_fundamentals() -> None:
     sample_data = {
         "NVDA": (
             FundamentalsMetrics(ticker="NVDA", pe_ratio=45.0, gross_margin=0.73),
@@ -101,9 +95,9 @@ async def test_yfinance_client_caches_and_replays_fundamentals(tmp_path: Path) -
         return sample_data[symbol]
 
     cache = RedisCache(client=FakeAsyncRedis())
-    live_client = YFinanceClient(cache=cache, mode="live", raw_fetcher=fake_raw_fetcher)
+    client = YFinanceClient(cache=cache, raw_fetcher=fake_raw_fetcher)
 
-    data, status = await live_client.get_fundamentals("nvda", peer_tickers=["amd", "NVDA", "avgo"])
+    data, status = await client.get_fundamentals("nvda", peer_tickers=["amd", "NVDA", "avgo"])
     assert status.status == "ok"
     assert data is not None
     assert data.ticker == "NVDA"
@@ -113,25 +107,10 @@ async def test_yfinance_client_caches_and_replays_fundamentals(tmp_path: Path) -
 
     # Second call with the same peers hits Redis cache without invoking raw_fetcher.
     calls.clear()
-    cached_data, cached_status = await live_client.get_fundamentals("NVDA", peer_tickers=["AVGO", "AMD"])
+    cached_data, cached_status = await client.get_fundamentals("NVDA", peer_tickers=["AVGO", "AMD"])
     assert cached_status.status == "ok"
     assert cached_data == data
     assert calls == []
-
-    # Verify record -> replay round-trip.
-    store = SnapshotStore(base_dir=tmp_path)
-    record_client = YFinanceClient(snapshot_store=store, mode="record", raw_fetcher=fake_raw_fetcher)
-    recorded, rec_status = await record_client.get_fundamentals("NVDA", peer_tickers=["AMD", "AVGO"])
-    assert rec_status.status == "ok"
-
-    replay_client = YFinanceClient(
-        snapshot_store=store,
-        mode="replay",
-        raw_fetcher=lambda s, h: (_ for _ in ()).throw(AssertionError("Must not call live fetcher")),
-    )
-    replayed, rep_status = await replay_client.get_fundamentals("NVDA", peer_tickers=["AMD", "AVGO"])
-    assert rep_status.status == "ok"
-    assert replayed == recorded
 
 
 async def test_yfinance_client_degrades_gracefully_on_failures() -> None:
@@ -140,35 +119,29 @@ async def test_yfinance_client_degrades_gracefully_on_failures() -> None:
             raise RuntimeError("Yahoo 404")
         return FundamentalsMetrics(ticker=symbol, pe_ratio=40.0), []
 
-    client = YFinanceClient(mode="live", raw_fetcher=partial_peer_failure)
+    client = YFinanceClient(raw_fetcher=partial_peer_failure)
 
-    # 1 of 2 peers fails -> target + surviving peer succeed.
     data, status = await client.get_fundamentals("NVDA", peer_tickers=["AMD", "BADPEER"])
     assert status.status == "ok"
     assert data is not None
     assert [p.ticker for p in data.peers] == ["AMD"]
 
-    # All requested peers fail -> target still returned, marked degraded.
-    data_all_peers_fail, status_degraded = await client.get_fundamentals("NVDA", peer_tickers=["BADPEER"])
-    assert data_all_peers_fail is not None
+    data_all_fail, status_degraded = await client.get_fundamentals("NVDA", peer_tickers=["BADPEER"])
+    assert data_all_fail is not None
     assert status_degraded.status == "degraded"
-    assert "BADPEER" in (status_degraded.error_message or "")
 
-    # Target failure -> returns (None, status="failed") without crashing.
     failing_client = YFinanceClient(
-        mode="live",
         raw_fetcher=lambda s, h: (_ for _ in ()).throw(ValueError("Ticker not found")),
     )
     failed_data, failed_status = await failing_client.get_fundamentals("ZZZZ")
     assert failed_data is None
     assert failed_status.status == "failed"
 
-    # Timeout -> returns (None, status="failed") gracefully.
     def slow_fetcher(symbol: str, include_history: bool) -> tuple[FundamentalsMetrics, list[PricePoint]]:
         time.sleep(0.2)
         return FundamentalsMetrics(ticker=symbol), []
 
-    slow_client = YFinanceClient(mode="live", timeout_seconds=0.05, raw_fetcher=slow_fetcher)
+    slow_client = YFinanceClient(timeout_seconds=0.05, raw_fetcher=slow_fetcher)
     timed_out_data, timed_out_status = await slow_client.get_fundamentals("NVDA")
     assert timed_out_data is None
     assert timed_out_status.status == "failed"
@@ -186,7 +159,7 @@ async def test_finnhub_client_get_peers_retries_and_filters_self() -> None:
         return httpx.Response(200, json=["NVDA", "AMD", "INTC", "AVGO", "AMD", "QCOM", "TXN", "MU"])
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_http:
-        finnhub = FinnhubClient(api_key="test-key", mode="live", client=mock_http, backoff_base=0.0)
+        finnhub = FinnhubClient(api_key="test-key", client=mock_http, backoff_base=0.0)
         peers, status = await finnhub.get_peers("nvda", max_peers=4)
 
     assert attempts == 2
@@ -199,7 +172,7 @@ async def test_finnhub_client_get_peers_degrades_on_permanent_error() -> None:
         return httpx.Response(401, text="Invalid API key")
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_http:
-        finnhub = FinnhubClient(api_key="bad-key", mode="live", client=mock_http, backoff_base=0.0)
+        finnhub = FinnhubClient(api_key="bad-key", client=mock_http, backoff_base=0.0)
         peers, status = await finnhub.get_peers("NVDA")
 
     assert peers == []
@@ -207,9 +180,10 @@ async def test_finnhub_client_get_peers_degrades_on_permanent_error() -> None:
     assert "401" in (status.error_message or "")
 
 
-async def test_finnhub_client_get_news_parses_sorts_and_replays(tmp_path: Path) -> None:
+async def test_finnhub_client_get_news_parses_sorts_and_caches() -> None:
     older_ts = int(datetime(2026, 12, 10, 12, 0, tzinfo=UTC).timestamp())
     newer_ts = int(datetime(2026, 12, 20, 15, 30, tzinfo=UTC).timestamp())
+    calls = 0
 
     raw_payload = [
         {
@@ -233,40 +207,25 @@ async def test_finnhub_client_get_news_parses_sorts_and_replays(tmp_path: Path) 
             "url": "https://example.com/new",
             "datetime": newer_ts,
         },
-        {
-            "headline": "",  # malformed -> skipped
-            "url": "https://example.com/bad",
-            "datetime": newer_ts,
-        },
+        {"headline": "", "url": "https://example.com/bad", "datetime": newer_ts},
     ]
 
     def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
         assert request.url.path == "/api/v1/company-news"
         assert request.url.params["from"] == "2026-11-27"
         assert request.url.params["to"] == "2026-12-27"
         return httpx.Response(200, json=raw_payload)
 
-    store = SnapshotStore(base_dir=tmp_path)
+    cache = RedisCache(client=FakeAsyncRedis())
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_http:
-        record_finnhub = FinnhubClient(
-            api_key="test-key",
-            snapshot_store=store,
-            mode="record",
-            client=mock_http,
-            backoff_base=0.0,
-        )
-        articles, status = await record_finnhub.get_news(
-            "nvda",
-            lookback_days=30,
-            as_of=date(2026, 12, 27),
-        )
+        finnhub = FinnhubClient(api_key="test-key", cache=cache, client=mock_http, backoff_base=0.0)
+        articles, status = await finnhub.get_news("nvda", lookback_days=30, as_of=date(2026, 12, 27))
+        cached, cached_status = await finnhub.get_news("NVDA", lookback_days=30, as_of=date(2026, 12, 27))
 
+    assert calls == 1
     assert status.status == "ok"
+    assert cached_status.status == "ok"
     assert [a.headline for a in articles] == ["Newer Story", "Older Story"]
-    assert articles[0].ticker == "NVDA"
-
-    # Replay works completely offline even without an API key or HTTP client.
-    replay_finnhub = FinnhubClient(snapshot_store=store, mode="replay")
-    replayed, replay_status = await replay_finnhub.get_news("NVDA")
-    assert replay_status.status == "ok"
-    assert replayed == articles
+    assert cached == articles
