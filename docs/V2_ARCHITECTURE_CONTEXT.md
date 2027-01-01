@@ -53,5 +53,5 @@ START → planner → plan_approval (HITL interrupt)
 
 ## 4. Current Progress Snapshot
 
-- **Done:** Phases 1, 2, 3, and **Phase 4** (`capital_compass/api.py` — 1-file FastAPI backend with SSE streaming, HITL `/resume`, plain-`psycopg` Postgres `reports` table, and `/health`). All **51 unit & FastAPI integration tests pass** (`uv run --no-sync pytest tests/unit/ -v`).
-- **Next Step:** **Phase 5** — Polished React frontend (`frontend/`: ticker input, saved reports sidebar, live SSE agent timeline showing Fact-Checker retries, HITL peer-editor modal, 1Y price chart, peer comparison table, and Bull vs Bear cards with clickable Evidence Store citations).
+- **Done:** Phases 1–4 and **Phase 5.1–5.3** (`frontend/`: Vite + React 19 + TypeScript + Tailwind v4 + Recharts in an editorial ivory-paper + obsidian-sidebar finance theme — `Sidebar`, visual multi-stage `AgentTimeline`, `HitlPlanModal`, `PriceChartAndPeers` with `1M/3M/6M/1Y` chart + peer table, and `ReportDashboard` with KPI strip, conviction ring, Bull/Bear debate cards, slide-over Evidence Store drawer, and Markdown export). Backend: **52 tests passing** (`uv run --no-sync pytest tests/unit/ -v`); Frontend: `npm run build` passes cleanly.
+- **Next Step:** Complete **Phase 5 Verification** (full end-to-end browser run & any final UI polish), then **Phase 6** (lightweight evaluation script).

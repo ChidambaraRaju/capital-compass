@@ -22,7 +22,7 @@
 
 **Capital Compass v2** is a clean, readable multi-agent equity research platform that runs a **Single-Ticker Deep Dive** with automatic sector peer benchmarking, Human-in-the-Loop plan approval, parallel specialist research, Bull vs. Bear adversarial debate, and Two-Layer Fact-Checking with targeted retries.
 
-> **Current Status:** Phases 1–4 complete (**51 unit & FastAPI integration tests passing**). Next up: **Phase 5 (Polished React Frontend)**. See [`PLAN.md`](PLAN.md) for the live checklist.
+> **Current Status:** Phases 1–5 implemented (**52 backend tests passing**, React production build verified). Ready for end-to-end browser verification & Phase 6 evals. See [`PLAN.md`](PLAN.md) for the live checklist.
 
 ---
 
@@ -74,7 +74,7 @@ flowchart LR
 | **Phase 2** | Flat Pydantic schemas, fail-open Redis cache, `yfinance`/`Finnhub`/`Tavily` clients, Evidence Store | ✅ Done |
 | **Phase 3** | LangGraph Multi-Agent Engine (`state`, `planner` + HITL, parallel `research`, `debate`, `fact_checker`, `synthesizer`, `builder` + `AsyncPostgresSaver`) | ✅ Done |
 | **Phase 4** | Minimal 1-file FastAPI backend (`api.py`: SSE streaming, `/resume`, Postgres report history, `/health`) | ✅ Done |
-| **Phase 5** | Polished React UI (ticker input, history sidebar, live SSE timeline, HITL peer modal, 1Y chart, peer table, Bull/Bear citation cards) | 📋 Planned |
+| **Phase 5** | Polished React UI (ticker input, history sidebar, live SSE timeline, HITL peer modal, 1Y chart, peer table, Bull/Bear citation cards) | 🚧 Ready for Browser Verification |
 | **Phase 6** | Lightweight evaluations (revisited after core app & UI) | 📋 Deferred |
 
 For architecture notes and the detailed build checklist, see [`docs/V2_ARCHITECTURE_CONTEXT.md`](docs/V2_ARCHITECTURE_CONTEXT.md) and [`PLAN.md`](PLAN.md).
@@ -84,7 +84,7 @@ For architecture notes and the detailed build checklist, see [`docs/V2_ARCHITECT
 ## Local Setup & Testing
 
 ### Prerequisites
-- Python **3.13+**, [`uv`](https://docs.astral.sh/uv/), and Docker Desktop
+- Python **3.13+**, [`uv`](https://docs.astral.sh/uv/), **Node.js 22+**, and Docker Desktop
 
 ### 1. Install Dependencies & Configure `.env`
 ```bash
@@ -92,11 +92,19 @@ git clone https://github.com/ChidambaraRaju/capital-compass.git
 cd capital-compass
 uv sync
 cp .env.example .env
+cd frontend && npm install && cd ..
 ```
 
-### 2. Start Local Infrastructure
+### 2. Start Local Infrastructure, Backend & React UI
 ```bash
+# 1. Start Postgres, Redis, and TensorZero Gateway
 docker compose up -d
+
+# 2. Start FastAPI backend (http://localhost:8000)
+uv run python -m capital_compass.api
+
+# 3. Start React frontend (http://localhost:5173)
+cd frontend && npm run dev
 ```
 
 ### 3. Run Tests

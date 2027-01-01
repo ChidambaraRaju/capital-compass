@@ -20,6 +20,11 @@ build/
 .DS_Store
 Thumbs.db
 
+# Frontend
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
 # Local data & eval outputs
 snapshots/*.json
 evals/results/

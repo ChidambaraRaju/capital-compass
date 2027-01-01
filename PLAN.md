@@ -128,13 +128,13 @@ START → planner → plan_approval (HITL interrupt)
 
 **Goal:** Clean, showcase-ready React UI consuming the FastAPI SSE stream, HITL peer-editor modal, interactive charts, and cited report dashboard.
 
-- [ ] **5.1 App Shell, Ticker Input & Saved Reports Sidebar**
-- [ ] **5.2 Live SSE Agent Timeline & HITL Peer Approval Modal**
+- [x] **5.1 App Shell, Ticker Input & Saved Reports Sidebar**
+- [x] **5.2 Live SSE Agent Timeline & HITL Peer Approval Modal**
   - Live per-agent status (including visible Fact-Checker retries) + interactive modal to edit peer chips and add a custom question.
-- [ ] **5.3 Final Report Dashboard**
-  - Verdict & Confidence header + verification rate pill + degraded-source warnings.
-  - 1Y interactive price chart + peer comparison table.
-  - Side-by-side Bull vs Bear cards with clickable Evidence Store citation popovers + Markdown export.
+- [x] **5.3 Final Report Dashboard**
+  - Editorial masthead with Verdict stamp, SVG Conviction ring, verification rate pill, and degraded-source/dropped-claim warnings.
+  - 6-tile Financial KPI strip + interactive price chart (`1M / 3M / 6M / 1Y`) + peer comparison table.
+  - Side-by-side Bull vs Bear cards with human-readable clickable citations, right-hand slide-over Evidence Store drawer (with category filters), and Markdown export.
 - [ ] **Phase 5 Verification:** End-to-end manual run in browser (start → edit peers in HITL modal → live retries/verdict → reload saved report from history).
 
 ---
