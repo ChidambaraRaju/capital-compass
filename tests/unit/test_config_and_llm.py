@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import get_args
 
 from capital_compass.config import Settings
-from capital_compass.llm import TensorZeroFunction, get_llm
+from capital_compass.llm import TensorZeroFunction, check_tensorzero_health, get_llm
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -48,3 +48,8 @@ def test_tensorzero_toml_is_valid_and_matches_functions() -> None:
     configured_functions = set(data["functions"].keys())
     expected_functions = set(get_args(TensorZeroFunction))
     assert expected_functions.issubset(configured_functions)
+
+
+async def test_check_tensorzero_health_returns_false_when_unreachable() -> None:
+    cfg = Settings(tensorzero_base_url="http://127.0.0.1:1")
+    assert await check_tensorzero_health(settings=cfg, timeout=0.2) is False

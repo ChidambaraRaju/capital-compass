@@ -24,6 +24,7 @@ class RedisCache:
     """Thin async Redis cache that fails open (returns None / False) if Redis is down."""
 
     def __init__(self, redis_url: str | None = None, client: Any | None = None) -> None:
+        self._owns_client = client is None
         if client is not None:
             self.client = client
         else:
@@ -94,3 +95,8 @@ class RedisCache:
         value = await fetcher()
         await self.set(key, value, ttl_seconds=ttl_seconds, value_type=value_type)
         return value
+
+    async def aclose(self) -> None:
+        """Close the underlying Redis connection pool if owned by this cache."""
+        if self._owns_client and hasattr(self.client, "aclose"):
+            await self.client.aclose()

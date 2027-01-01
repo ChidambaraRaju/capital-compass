@@ -1,6 +1,8 @@
 """Async Tavily web search client (via langchain-tavily) + bounded LangChain tool."""
 
 import asyncio
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 import logging
 from typing import Any
 
@@ -19,7 +21,27 @@ class TavilyAPIError(RuntimeError):
     """Raised when the Tavily search tool fails or returns an invalid payload."""
 
 
+def _parse_published_at(value: Any) -> datetime | None:
+    """Parse ISO-8601 or RFC 2822 timestamps returned by Tavily into UTC datetimes."""
+    if not value or not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        try:
+            dt = parsedate_to_datetime(text)
+        except (TypeError, ValueError):
+            return None
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+
+
 def _parse_results(query: str, raw: Any, max_results: int) -> list[WebSearchResult]:
+    # langchain-tavily returns a string message (via handle_tool_error) when 0 results match.
+    if isinstance(raw, str) and raw.startswith("No search results found"):
+        return []
     if not isinstance(raw, dict):
         raise TavilyAPIError(f"Unexpected Tavily response type: {type(raw).__name__}")
     if raw.get("error"):
@@ -27,7 +49,7 @@ def _parse_results(query: str, raw: Any, max_results: int) -> list[WebSearchResu
 
     results: list[WebSearchResult] = []
     seen_urls: set[str] = set()
-    for item in raw.get("results", []):
+    for item in raw.get("results") or []:
         url = (item.get("url") or "").strip()
         if not url or url in seen_urls:
             continue
@@ -39,7 +61,7 @@ def _parse_results(query: str, raw: Any, max_results: int) -> list[WebSearchResu
                 url=url,
                 content=(item.get("content") or "").strip(),
                 score=item.get("score"),
-                published_at=item.get("published_date") or None,
+                published_at=_parse_published_at(item.get("published_date")),
             )
         )
         if len(results) >= max_results:

@@ -64,6 +64,9 @@ async def check_tensorzero_health(
     """Return True if the TensorZero Gateway `/health` endpoint responds with HTTP 200."""
     cfg = settings or get_settings()
     url = f"{cfg.tensorzero_base_url.rstrip('/')}/health"
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        response = await client.get(url)
-        return response.status_code == 200
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.get(url)
+            return response.status_code == 200
+    except httpx.HTTPError:
+        return False

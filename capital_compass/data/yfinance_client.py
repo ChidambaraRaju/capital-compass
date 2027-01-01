@@ -56,14 +56,26 @@ def _to_float(value: Any) -> float | None:
 
 def extract_fundamentals_metrics(ticker: str, info: dict[str, Any]) -> FundamentalsMetrics:
     """Map Yahoo Finance `ticker.info` into a typed FundamentalsMetrics model."""
+    # Check currentPrice through _to_float first so a NaN value falls back to regularMarketPrice.
+    current_price = _to_float(info.get("currentPrice"))
+    if current_price is None:
+        current_price = _to_float(info.get("regularMarketPrice"))
+
+    numeric_fields = {
+        field: _to_float(info.get(yf_key)) for field, yf_key in _NUMERIC_FIELD_MAP.items()
+    }
+    # Yahoo Finance returns debtToEquity as a percentage (e.g. 152.4 -> 1.524x); normalize to ratio.
+    if numeric_fields["debt_to_equity"] is not None:
+        numeric_fields["debt_to_equity"] = round(numeric_fields["debt_to_equity"] / 100.0, 4)
+
     return FundamentalsMetrics(
         ticker=normalize_ticker(ticker),
         company_name=info.get("shortName") or info.get("longName"),
         sector=info.get("sector"),
         industry=info.get("industry"),
         currency=info.get("currency") or "USD",
-        current_price=_to_float(info.get("currentPrice") or info.get("regularMarketPrice")),
-        **{field: _to_float(info.get(yf_key)) for field, yf_key in _NUMERIC_FIELD_MAP.items()},
+        current_price=current_price,
+        **numeric_fields,
     )
 
 
@@ -168,20 +180,24 @@ class YFinanceClient:
     ) -> tuple[FundamentalsData | None, SourceStatus]:
         """Fetch target fundamentals, 1Y history, and peer medians with graceful degradation."""
         norm_ticker = normalize_ticker(ticker)
-        peers = sorted({normalize_ticker(p) for p in (peer_tickers or [])} - {norm_ticker})
+        peers = sorted(
+            {normalize_ticker(p) for p in (peer_tickers or []) if p and p.strip()} - {norm_ticker}
+        )
         key_part = f"{norm_ticker}__{'_'.join(peers)}" if peers else norm_ticker
         cache_key = make_cache_key("yfinance_fundamentals", key_part)
 
         try:
-            if self._cache is not None:
-                data = await self._cache.get_or_set(
-                    cache_key,
-                    FundamentalsData,
-                    get_settings().cache_ttl_fundamentals_seconds,
-                    lambda: self._fetch_bundle(norm_ticker, peers),
-                )
-            else:
+            data = await self._cache.get(cache_key, FundamentalsData) if self._cache else None
+            if data is None:
                 data = await self._fetch_bundle(norm_ticker, peers)
+                # Do not cache degraded responses where all requested peer fetches failed.
+                if self._cache is not None and (not peers or data.peers):
+                    await self._cache.set(
+                        cache_key,
+                        data,
+                        ttl_seconds=get_settings().cache_ttl_fundamentals_seconds,
+                        value_type=FundamentalsData,
+                    )
         except Exception as exc:
             logger.warning("yfinance fetch failed for '%s': %s", norm_ticker, exc)
             return None, SourceStatus(

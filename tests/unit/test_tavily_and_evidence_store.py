@@ -173,6 +173,33 @@ async def test_tavily_client_caches_and_degrades() -> None:
     assert degraded_status.status == "degraded"
     assert "503" in (degraded_status.error_message or "")
 
+    # RFC 2822 published_date parses cleanly into UTC datetime instead of dropping results.
+    rfc_tool = FakeTavilyTool(
+        responses={
+            "NVDA news": {
+                "results": [
+                    {
+                        "title": "Earnings Preview",
+                        "url": "https://example.com/rfc",
+                        "content": "Strong demand.",
+                        "published_date": "Wed, 15 Jan 2025 14:30:00 GMT",
+                    }
+                ]
+            },
+            # langchain-tavily returns a string on 0 results when handle_tool_error=True.
+            "obscure query": "No search results found for 'obscure query'.",
+        }
+    )
+    rfc_client = TavilyClient(search_tool=rfc_tool)
+    rfc_results, rfc_status = await rfc_client.search("NVDA", "NVDA news")
+    assert rfc_status.status == "ok"
+    assert len(rfc_results) == 1
+    assert rfc_results[0].published_at == datetime(2025, 1, 15, 14, 30, tzinfo=UTC)
+
+    empty_results, empty_status = await rfc_client.search("NVDA", "obscure query")
+    assert empty_status.status == "ok"
+    assert empty_results == []
+
     # Timeout degrades gracefully.
     class SlowTavilyTool:
         async def ainvoke(self, payload: dict[str, Any]) -> Any:

@@ -32,13 +32,14 @@ def test_extract_fundamentals_metrics_handles_normal_and_invalid_values() -> Non
     raw_info = {
         "shortName": "NVIDIA Corporation",
         "sector": "Technology",
+        "currentPrice": float("nan"),  # NaN must fall back to regularMarketPrice
         "regularMarketPrice": 138.5,
         "marketCap": 3_400_000_000_000,
         "trailingPE": 45.2,
         "forwardPE": float("nan"),
         "grossMargins": 0.73,
         "revenueGrowth": 0.94,
-        "debtToEquity": float("inf"),
+        "debtToEquity": 152.41,  # Yahoo returns percentage -> normalized to 1.5241x ratio
         "returnOnEquity": True,
     }
     metrics = extract_fundamentals_metrics("nvda", raw_info)
@@ -48,7 +49,7 @@ def test_extract_fundamentals_metrics_handles_normal_and_invalid_values() -> Non
     assert metrics.current_price == 138.5
     assert metrics.pe_ratio == 45.2
     assert metrics.forward_pe is None
-    assert metrics.debt_to_equity is None
+    assert metrics.debt_to_equity == 1.5241
     assert metrics.return_on_equity is None
     assert metrics.gross_margin == 0.73
 
@@ -119,16 +120,21 @@ async def test_yfinance_client_degrades_gracefully_on_failures() -> None:
             raise RuntimeError("Yahoo 404")
         return FundamentalsMetrics(ticker=symbol, pe_ratio=40.0), []
 
-    client = YFinanceClient(raw_fetcher=partial_peer_failure)
+    fake_redis = FakeAsyncRedis()
+    client = YFinanceClient(cache=RedisCache(client=fake_redis), raw_fetcher=partial_peer_failure)
 
-    data, status = await client.get_fundamentals("NVDA", peer_tickers=["AMD", "BADPEER"])
+    # Blank peer strings are ignored cleanly.
+    data, status = await client.get_fundamentals("NVDA", peer_tickers=["AMD", "BADPEER", "  "])
     assert status.status == "ok"
     assert data is not None
     assert [p.ticker for p in data.peers] == ["AMD"]
 
+    # Degraded all-peer failure must NOT be cached in Redis.
+    fake_redis.store.clear()
     data_all_fail, status_degraded = await client.get_fundamentals("NVDA", peer_tickers=["BADPEER"])
     assert data_all_fail is not None
     assert status_degraded.status == "degraded"
+    assert fake_redis.store == {}
 
     failing_client = YFinanceClient(
         raw_fetcher=lambda s, h: (_ for _ in ()).throw(ValueError("Ticker not found")),
@@ -156,6 +162,8 @@ async def test_finnhub_client_get_peers_retries_and_filters_self() -> None:
         if attempts == 1:
             return httpx.Response(429, text="Rate limit exceeded")
         assert request.url.path == "/api/v1/stock/peers"
+        assert request.headers["X-Finnhub-Token"] == "test-key"
+        assert "token" not in request.url.params
         return httpx.Response(200, json=["NVDA", "AMD", "INTC", "AVGO", "AMD", "QCOM", "TXN", "MU"])
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_http:
@@ -229,3 +237,13 @@ async def test_finnhub_client_get_news_parses_sorts_and_caches() -> None:
     assert cached_status.status == "ok"
     assert [a.headline for a in articles] == ["Newer Story", "Older Story"]
     assert cached == articles
+
+    # Error dict returned with HTTP 200 must degrade instead of caching [] as ok.
+    def error_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"error": "API limit reached"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(error_handler)) as mock_http:
+        err_finnhub = FinnhubClient(api_key="test-key", client=mock_http, backoff_base=0.0)
+        err_articles, err_status = await err_finnhub.get_news("NVDA", as_of=date(2026, 12, 27))
+    assert err_articles == []
+    assert err_status.status == "degraded"

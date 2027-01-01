@@ -85,7 +85,12 @@ class FinnhubClient:
             return list(dict.fromkeys(p for p in peers if p != norm_ticker))[:max_peers]
 
         return await self._cached_fetch(
-            "finnhub_peers", norm_ticker, list[str], get_settings().cache_ttl_fundamentals_seconds, fetch
+            "finnhub_peers",
+            norm_ticker,
+            (norm_ticker, str(max_peers)),
+            list[str],
+            get_settings().cache_ttl_fundamentals_seconds,
+            fetch,
         )
 
     async def get_news(
@@ -106,21 +111,29 @@ class FinnhubClient:
                 "/company-news",
                 {"symbol": norm_ticker, "from": start_date.isoformat(), "to": end_date.isoformat()},
             )
+            if not isinstance(raw, list):
+                raise RuntimeError(f"Unexpected news payload: {raw if isinstance(raw, dict) else type(raw).__name__}")
             return _parse_news(norm_ticker, raw, max_articles)
 
         return await self._cached_fetch(
-            "finnhub_news", norm_ticker, list[NewsArticle], get_settings().cache_ttl_news_seconds, fetch
+            "finnhub_news",
+            norm_ticker,
+            (norm_ticker, end_date.isoformat(), str(lookback_days), str(max_articles)),
+            list[NewsArticle],
+            get_settings().cache_ttl_news_seconds,
+            fetch,
         )
 
     async def _cached_fetch(
         self,
         source: Literal["finnhub_peers", "finnhub_news"],
         ticker: str,
+        cache_parts: tuple[str, ...],
         value_type: Any,
         ttl_seconds: int,
         fetcher: Callable[[], Awaitable[Any]],
     ) -> tuple[list[Any], SourceStatus]:
-        cache_key = make_cache_key(source, ticker)
+        cache_key = make_cache_key(source, *cache_parts)
         try:
             if self._cache is not None:
                 data = await self._cache.get_or_set(cache_key, value_type, ttl_seconds, fetcher)
@@ -138,13 +151,13 @@ class FinnhubClient:
             raise RuntimeError("FINNHUB_API_KEY is not configured in .env.")
 
         url = f"{FINNHUB_BASE_URL}{path}"
-        query = {**params, "token": token}
+        headers = {"X-Finnhub-Token": token}
         client = self._client or httpx.AsyncClient(timeout=self._timeout_seconds)
 
         try:
             for attempt in range(self._max_retries + 1):
                 try:
-                    resp = await client.get(url, params=query, timeout=self._timeout_seconds)
+                    resp = await client.get(url, params=params, headers=headers, timeout=self._timeout_seconds)
                 except (httpx.TimeoutException, httpx.TransportError) as exc:
                     if attempt == self._max_retries:
                         raise RuntimeError(f"Finnhub request failed for {path}: {exc}") from exc

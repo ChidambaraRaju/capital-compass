@@ -172,7 +172,7 @@ class DebateArgument(BaseModel):
     side: DebateSide
     ticker: str
     thesis: str
-    claims: list[Claim] = Field(min_length=1)
+    claims: list[Claim] = Field(default_factory=list)
     caveats: list[str] = Field(default_factory=list)
 
 

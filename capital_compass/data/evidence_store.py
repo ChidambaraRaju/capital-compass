@@ -2,7 +2,7 @@
 
 Every external fact gets a short, ticker-prefixed Evidence ID (``FIN-NVDA-PE``,
 ``PEER-NVDA-MEDIAN-PE``, ``NEWS-NVDA-01``, ``WEB-NVDA-01``) so parallel
-Head-to-Head branches never collide and Stage 4 can verify numeric claims.
+research branches never collide and Stage 4 can verify numeric claims.
 """
 
 from capital_compass.data.yfinance_client import compute_one_year_return
@@ -24,7 +24,7 @@ _METRICS: dict[str, tuple[str, str, str]] = {
     "gross_margin": ("GROSS-MARGIN", "Gross Margin", "percent"),
     "operating_margin": ("OP-MARGIN", "Operating Margin", "percent"),
     "return_on_equity": ("ROE", "Return on Equity", "percent"),
-    "debt_to_equity": ("DEBT-EQUITY", "Debt-to-Equity", "number"),
+    "debt_to_equity": ("DEBT-EQUITY", "Debt-to-Equity", "ratio"),
     "free_cash_flow": ("FCF", "Free Cash Flow", "currency"),
 }
 
