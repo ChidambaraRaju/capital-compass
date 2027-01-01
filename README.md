@@ -5,7 +5,7 @@
 <h1 align="center">Capital Compass v2 🧭</h1>
 
 <p align="center">
-  <strong>A multi-agent equity research and verification platform built with LangGraph, TensorZero, Redis, PostgreSQL, and FastAPI.</strong>
+  <strong>A multi-agent equity research and verification platform built with LangGraph, LangChain v1, TensorZero, Redis, PostgreSQL, FastAPI, and React.</strong>
 </p>
 
 <p align="center">
@@ -20,12 +20,9 @@
 
 ## Overview
 
-**Capital Compass v2** is a ground-up rebuild of Capital Compass into a production-style, multi-agent equity research platform supporting two modes:
+**Capital Compass v2** is a clean, readable multi-agent equity research platform that runs a **Single-Ticker Deep Dive** with automatic sector peer benchmarking, Human-in-the-Loop plan approval, parallel specialist research, Bull vs. Bear adversarial debate, and Two-Layer Fact-Checking with targeted retries.
 
-1. **Single-Ticker Deep Dive** — fundamentals, automatic sector peer benchmarking, recent news sentiment, targeted web research, Bull vs. Bear adversarial debate, fact-checking, and a structured `Invest / Hold / Avoid` verdict.
-2. **Head-to-Head Peer Comparison** (e.g., `NVDA` vs `AMD`) — parallel research across both tickers, Advocate A vs. Advocate B debate, dimension-by-dimension comparison, and an evidence-cited winner verdict.
-
-> **Status:** **Phases 1 & 2 complete; Phase 3 in progress** (Batch 3.1 state, reducers, and centralized prompts done). See the [Build Roadmap](#build-roadmap) and [`PLAN.md`](PLAN.md) for full progress.
+> **Current Status:** Phases 1, 2, and 3.1–3.4 complete (**38 unit tests passing**). Next up: **Phase 3.5 (Stage 4: Two-Layer Fact-Checker)**. See [`PLAN.md`](PLAN.md) for the live checklist.
 
 ---
 
@@ -33,23 +30,21 @@
 
 ```mermaid
 flowchart LR
-    USER["User (React UI)<br/>Single or Head-to-Head"]
-    API["FastAPI Backend<br/>SSE Streaming + Redis + Postgres"]
+    USER["User (React UI)"]
+    API["1-File FastAPI<br/>SSE Streaming + Redis + Postgres"]
     TZ["TensorZero<br/>LLM Gateway"]
 
     subgraph GRAPH["LangGraph Multi-Agent Engine (AsyncPostgresSaver)"]
-        P["1. Planner<br/>Validate tickers & peers"]
-        HITL1{{"HITL #1: interrupt()<br/>Approve / Edit Peers"}}
-        R["2. Parallel Research<br/>Fundamentals + Peers, News, Web"]
-        D["3. Adversarial Debate<br/>Bull vs Bear / A vs B"]
+        P["1a. Planner<br/>Validate ticker & fetch peers"]
+        HITL{{"1b. Plan Approval<br/>interrupt(): Edit Peers / Focus"}}
+        R["2. Parallel Research<br/>Fundamentals, News, Web (create_agent)"]
+        D["3. Parallel Debate<br/>Bull vs Bear"]
         V["4. Two-Layer Fact-Checker<br/>Python Math/ID + LLM Judge"]
-        HITL2{{"HITL #2: interrupt()<br/>Exception Escalation"}}
         S["5. Senior Synthesizer<br/>Cited Verdict & Memo"]
 
-        P --> HITL1 --> R --> D --> V
+        P --> HITL --> R --> D --> V
         V -->|"Targeted retry (max 2x)"| D
-        V -->|"Verified"| S
-        V -->|"Unresolved / degraded"| HITL2 --> S
+        V -->|"Verified (or auto-flag at max retries)"| S
     end
 
     USER <-->|"SSE Progress + HITL Resume"| API
@@ -61,31 +56,13 @@ flowchart LR
 
 ## Key Architectural Highlights
 
-- **Hybrid Deterministic + Agentic Data Layer:**
-  - **`yfinance` (`YFinanceClient`)** — deterministic extraction of 10 core financial metrics, 1Y OHLCV history, and plain-Python peer median & 1Y return calculations (no LLM math).
-  - **Finnhub (`FinnhubClient`)** — async HTTP client for `/stock/peers` and `/company-news` with bounded exponential-backoff retries on transient errors (`429`/`5xx`).
-  - **Tavily (`TavilyClient` via `langchain-tavily`)** — official LangChain `TavilySearch` wrapped in a bounded `@tool` enforcing a hard **max-3-search budget** per run.
-- **Evidence Store & Citation Grounding:** Every fetched fact is deterministically registered under a short, ticker-prefixed ID (`FIN-NVDA-PE`, `PEER-NVDA-MEDIAN-PE`, `NEWS-NVDA-01`, `WEB-NVDA-01`) with raw `numeric_value` preserved for Stage 4 Layer 1 numeric verification.
-- **Fail-Open Redis Cache + Frozen Snapshots:**
-  - **`LIVE` mode (default):** Async Redis TTL cache (`6h` fundamentals/peers, `1h` news/web) that fails open to live fetches if Redis is unavailable.
-  - **`RECORD` / `REPLAY` mode:** Saves and replays frozen JSON market snapshots on disk for fast offline integration tests and reproducible DeepEval ablation benchmarks.
-- **Graceful Degradation:** External API timeouts or failures return a structured `SourceStatus(status="degraded" | "failed")` instead of crashing the pipeline.
-- **Config-Driven LLM Gateway (`TensorZero`):** Routes `fast_model` and `strong_model` tiers through `config/tensorzero.toml` so switching providers (OpenCode Go → Google Gemini API) is a 1-line config change.
-
----
-
-## Tech Stack
-
-| Layer | Technology |
-| :--- | :--- |
-| **Language & Tooling** | Python 3.13+, `uv`, `pytest`, `pytest-asyncio` |
-| **Schemas & Settings** | Pydantic v2 (`TypeAdapter`), `pydantic-settings` |
-| **Orchestration** | LangGraph (async, `Send()` fan-out, `interrupt()`, `AsyncPostgresSaver`) |
-| **LLM Gateway** | TensorZero (`/openai/v1` via `langchain-openai`) |
-| **Market & Web Data** | `yfinance`, Finnhub (`httpx`), Tavily (`langchain-tavily`) |
-| **Caching & Storage** | Redis 7 (`redis.asyncio`), PostgreSQL 16 (Docker Compose) |
-| **Observability & Evals** | Pydantic Logfire, LangSmith, DeepEval *(Phase 4)* |
-| **API & Frontend** | Async FastAPI + SSE streaming *(Phase 5)*, React UI *(Phase 6)* |
+- **Hybrid Workflow + Agent Pattern:**
+  - **Deterministic Fetch → LLM Synthesis** for `yfinance` fundamentals/peer medians (`fundamentals_node`) and Finnhub company news (`news_node`).
+  - **LangChain v1 `create_agent` ReAct Loop** for open-ended web research (`web_research_node`) using `ToolCallLimitMiddleware` (max 3 Tavily searches), `ModelCallLimitMiddleware`, and `ToolStrategy(ResearchBrief)`.
+- **Evidence Store & Citation Grounding:** Every fetched fact receives a short, ticker-prefixed Evidence ID (`FIN-NVDA-PE`, `PEER-NVDA-MEDIAN-PE`, `NEWS-NVDA-01`, `WEB-NVDA-01`) with raw `numeric_value` preserved for Stage 4 Python verification.
+- **HITL Without Duplicate I/O:** Stage 1 separates `planner_node` (Finnhub + LLM) from `plan_approval_node` (`interrupt(..., response_schema=HITLPlanDecision)`) so resuming never re-fetches peers or re-runs the LLM.
+- **Fail-Open Redis Cache & Graceful Degradation:** Async Redis TTL caching (`6h` fundamentals/peers, `1h` news/web) that fails open if Redis is down, plus structured `SourceStatus` degradation instead of crashing runs.
+- **Config-Driven LLM Gateway (`TensorZero`):** Routes `fast_model` and `strong_model` tiers through `config/tensorzero.toml` for a 1-line swap between OpenCode Go and Google Gemini.
 
 ---
 
@@ -93,87 +70,41 @@ flowchart LR
 
 | Phase | Scope | Status |
 | :--- | :--- | :---: |
-| **Phase 1** | Foundation, `uv` setup, Docker Compose (Postgres, Redis, TensorZero), LLM client smoke test | ✅ Done |
-| **Phase 2** | Core Pydantic schemas, fail-open Redis cache, Snapshot record/replay, `yfinance`/`Finnhub`/`Tavily` clients, Evidence Store | ✅ Done |
-| **Phase 3** | LangGraph Multi-Agent Engine (Planner + HITL #1, Parallel Research, Debate, Two-Layer Fact-Checker + HITL #2, Synthesizer) | 🚧 In Progress (3.1 done) |
-| **Phase 4** | Logfire + LangSmith observability & 3-arm DeepEval ablation benchmark on frozen snapshots | 📋 Planned |
-| **Phase 5** | Async FastAPI backend, SSE streaming, HITL `/resume`, Redis rate limiting, Postgres report history | 📋 Planned |
-| **Phase 6** | React Frontend (Single/Compare dashboard, live SSE progress, HITL modals, 1Y charts, clickable citations) | 📋 Planned |
+| **Phase 1** | Foundation, `uv` setup, Docker Compose (Postgres, Redis, TensorZero), LLM gateway wrapper | ✅ Done |
+| **Phase 2** | Flat Pydantic schemas, fail-open Redis cache, `yfinance`/`Finnhub`/`Tavily` clients, Evidence Store | ✅ Done |
+| **Phase 3** | LangGraph Multi-Agent Engine (`state`, `planner` + HITL, parallel `research`, `debate`, `fact_checker`, `synthesizer`, `builder` + `AsyncPostgresSaver`) | 🚧 In Progress (3.1–3.4 done) |
+| **Phase 4** | Minimal 1-file FastAPI backend (`api.py`: SSE streaming, `/resume`, Postgres report history, `/health`) | 📋 Planned |
+| **Phase 5** | Polished React UI (ticker input, history sidebar, live SSE timeline, HITL peer modal, 1Y chart, peer table, Bull/Bear citation cards) | 📋 Planned |
+| **Phase 6** | Lightweight evaluations (revisited after core app & UI) | 📋 Deferred |
 
-For detailed architecture notes and checklist tracking, see [`docs/V2_ARCHITECTURE_CONTEXT.md`](docs/V2_ARCHITECTURE_CONTEXT.md) and [`PLAN.md`](PLAN.md).
-
----
-
-## Project Structure
-
-```text
-capital-compass/
-├── AGENTS.md
-├── PLAN.md
-├── pyproject.toml
-├── docker-compose.yml                  # PostgreSQL 16, Redis 7, TensorZero Gateway
-├── config/
-│   └── tensorzero.toml                 # fast_model & strong_model gateway routing
-├── docs/
-│   └── V2_ARCHITECTURE_CONTEXT.md      # Architecture & design decisions
-├── capital_compass/
-│   ├── config.py                       # Typed Pydantic Settings (.env)
-│   ├── llm.py                          # ChatOpenAI wrapper -> TensorZero /openai/v1
-│   ├── prompts.py                      # Centralized Stage 1-5 agent prompts
-│   ├── schemas.py                      # Flat Pydantic v2 models for all 5 stages
-│   ├── data/                           # Async data layer, caching, snapshots & Evidence Store
-│   │   ├── cache.py
-│   │   ├── snapshots.py
-│   │   ├── yfinance_client.py
-│   │   ├── finnhub_client.py
-│   │   ├── tavily_client.py
-│   │   └── evidence_store.py
-│   └── graph/                          # LangGraph multi-agent engine (Phase 3)
-│       └── state.py                    # ResearchState, worker states & parallel-safe reducers
-└── tests/
-    ├── unit/                           # Fast offline unit tests
-    └── integration/                    # Live TensorZero / Docker smoke tests
-```
+For architecture notes and the detailed build checklist, see [`docs/V2_ARCHITECTURE_CONTEXT.md`](docs/V2_ARCHITECTURE_CONTEXT.md) and [`PLAN.md`](PLAN.md).
 
 ---
 
 ## Local Setup & Testing
 
 ### Prerequisites
-- Python **3.13+**
-- [`uv`](https://docs.astral.sh/uv/)
-- Docker Desktop (for local PostgreSQL, Redis, and TensorZero)
+- Python **3.13+**, [`uv`](https://docs.astral.sh/uv/), and Docker Desktop
 
-### 1. Install Dependencies
+### 1. Install Dependencies & Configure `.env`
 ```bash
 git clone https://github.com/ChidambaraRaju/capital-compass.git
 cd capital-compass
 uv sync
-```
-
-### 2. Configure Environment Variables
-Copy `.env.example` to `.env` and fill in your API keys:
-```bash
 cp .env.example .env
 ```
 
-Key variables:
-- `OPENCODE_GO_API_KEY` (or `GEMINI_API_KEY`) — used by TensorZero Gateway
-- `FINNHUB_API_KEY` — sector peers & company news
-- `TAVILY_API_KEY` — web research search tool
-- `DATA_MODE` — `live` (default), `record`, or `replay`
-
-### 3. Start Local Infrastructure
+### 2. Start Local Infrastructure
 ```bash
 docker compose up -d
 ```
 
-### 4. Run Tests
+### 3. Run Tests
 ```bash
 # Fast offline unit tests (no Docker or API keys required)
 uv run pytest tests/unit/ -v
 
-# Live integration tests (requires running Docker stack + API keys in .env)
+# Live integration smoke test (requires running Docker stack + API keys in .env)
 uv run pytest tests/integration/ -m live -v
 ```
 

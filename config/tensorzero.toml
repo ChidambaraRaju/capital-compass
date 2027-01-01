@@ -13,7 +13,7 @@
 # ==============================================================================
 
 [gateway.observability]
-# Disable ClickHouse requirement for local development; we use Logfire + LangSmith.
+# Disable ClickHouse requirement for local development; we use LangSmith.
 enabled = false
 
 # ------------------------------------------------------------------------------

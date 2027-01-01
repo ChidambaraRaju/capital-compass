@@ -1,165 +1,57 @@
-# Capital Compass v2 — High-Level Architecture & Session Context
+# Capital Compass v2 — Architecture & Session Context
 
-> **Purpose of this document:** Persistent high-level context for future development sessions. It captures why we are rebuilding Capital Compass from the ground up, all agreed architectural decisions, the end-to-end multi-agent workflow, and the phased build order.
-
----
-
-## 1. Project Goal & Why v2
-
-- **v1 State:** A basic Streamlit + LangGraph static prompt chain (Alpha Vantage + Tavily + Groq) returning untyped Markdown with no verification, no caching, no evals, and no backend API.
-- **v2 Goal:** Rework Capital Compass from the ground up into a **production-grade, multi-agent equity research & verification platform** suitable as an AI Engineer portfolio centerpiece.
-- **Positioning:** Complements a single-agent multimodal RAG project (*ReportLens*) by showcasing:
-  - True **multi-agent orchestration** in LangGraph (parallel fan-out, adversarial debate, conditional reflection/retry loop, **PostgreSQL checkpointing**, and **two HITL `interrupt()` patterns**)
-  - **Zero-hallucination citation grounding** via an Evidence Store + two-layer verifier
-  - **Production LLM Gateway** via **TensorZero** (routing, fallbacks, variant testing, OpenCode Go → Gemini API swap)
-  - **Systematic LLM evaluation** using **DeepEval** (ablation study on frozen snapshots)
-  - **End-to-end observability** using **Pydantic Logfire** + **LangSmith**
-  - **Async FastAPI + SSE streaming** backend with **Redis** caching/rate-limiting, **PostgreSQL** persistence, and a polished React UI (built last)
+> **Purpose of this document:** Persistent high-level context for continuing development cleanly across sessions. For the phase-by-phase build checklist and exact next step, see [PLAN.md](../PLAN.md). For coding rules, see [AGENTS.md](../AGENTS.md).
 
 ---
 
-## 2. Agreed Tech Stack & Decisions
+## 1. Project Goal & Philosophy
+
+- **Portfolio & Learning First:** Build a clean, readable, interview-ready multi-agent equity research platform where every file is small enough (~50–215 lines) to read and explain line by line.
+- **No Overengineering:** Keep the impressive AI Engineering core (LangGraph parallel research, LangChain v1 `create_agent` + middleware, Bull vs Bear adversarial debate, Two-Layer Fact-Checker with targeted retries, HITL `interrupt()` + `AsyncPostgresSaver`, TensorZero gateway) while dropping unnecessary enterprise bloat (no Head-to-Head compare branching, no HITL #2 escalation, no SQLAlchemy/Alembic ORM, no Redis rate limiting, no Logfire, no snapshot record/replay).
+
+---
+
+## 2. Current Tech Stack & Decisions
 
 | Area | Decision |
 | :--- | :--- |
-| **Research Modes** | 1. **Single-Ticker Deep Dive** (with automatic sector peer benchmarking)<br>2. **Head-to-Head Peer Comparison** (e.g., `NVDA` vs `AMD`) |
-| **Data Providers & Tool Strategy** | **Hybrid Pattern:**<br>• **`yfinance`** *(Deterministic Fetch + LLM Synthesis)* — Fundamentals, valuation/profitability/growth ratios, balance sheet, 1Y OHLCV price history, analyst targets, and Python-computed peer medians<br>• **Finnhub** *(free tier, Deterministic Fetch + LLM Synthesis)* — Sector peer tickers (`/stock/peers`) + recent 30–60d company news with URLs (`/company-news`)<br>• **Tavily** *(Bounded Agentic Tool Loop, max 3 calls)* — Open-ended forward-looking web search (analyst upgrades/downgrades, earnings takeaways, custom user focus questions) |
-| **LLM Gateway & Strategy** | **TensorZero** as the unified LLM gateway (routing, fallbacks, prompt/variant A/B testing, metrics). Two logical model tiers (`fast_model`, `strong_model`) both initially backed by **DeepSeek V4.1 Flash 1214** via **OpenCode Go** (`type = "openai"`, `api_base = "https://opencode.ai/inference/go/openai/v1"`), with a 1-line `routing` config swap later to **Gemini API** (`google_ai_studio_gemini`). Called from LangGraph via TensorZero's `/openai/v1` endpoint (`tensorzero::function_name::<fn>`). |
-| **Caching & Rate Limiting** | **Redis** — per-tool **TTL caching** of structured Pydantic outputs (e.g., 6h fundamentals, 1h news/web) + FastAPI endpoint rate limiting |
-| **Persistence & Checkpointing** | **PostgreSQL** (+ Alembic) for:<br>• **LangGraph `AsyncPostgresSaver`** (checkpointing, crash recovery, HITL `interrupt()` resume, time-travel audit)<br>• **Saved report history**<br>• **Frozen market snapshots** (`record` / `replay` mode, JSON/DB) for reproducible DeepEval benchmarks |
-| **Orchestration** | **LangGraph** (async, parallel-safe state with reducers, conditional edges, `AsyncPostgresSaver` checkpointing, 2 HITL `interrupt()` points) |
-| **Observability** | **Pydantic Logfire** + **LangSmith** (per-node latency, token usage, retry counts, cost tracking) |
-| **Evaluations** | **DeepEval** ablation suite across 15–20 tickers (Single-Agent baseline vs. Multi-Agent w/o Verifier vs. Multi-Agent + Two-Layer Verifier) |
-| **Backend** | **Async FastAPI** with **SSE (Server-Sent Events)** streaming live agent progress |
-| **Frontend** | Polished **React UI** — **built last**, only after the core engine, evals, and FastAPI backend are complete |
+| **Research Scope** | **Single-Ticker Deep Dive** with automatic sector peer benchmarking (`yfinance` + Python-computed peer medians). |
+| **Data Providers (Hybrid Pattern)** | • **`yfinance`** *(Deterministic Fetch → LLM Synthesis)* — 10 core metrics (`debtToEquity` normalized to ratio), 1Y OHLCV history, Python peer medians.<br>• **Finnhub** *(Deterministic Fetch → LLM Synthesis)* — Sector peers (`/stock/peers`) & 30d company news (`/company-news`), using `X-Finnhub-Token` header with bounded retries and graceful degradation.<br>• **Tavily** *(LangChain v1 `create_agent` ReAct loop)* — Bounded `web_search` tool + `ToolCallLimitMiddleware` (max 3 searches) + `ModelCallLimitMiddleware` + `ToolStrategy(ResearchBrief)`. |
+| **Evidence Store & Grounding** | Run-scoped `dict[str, EvidenceItem]` keyed by ticker-prefixed IDs (`FIN-NVDA-PE`, `PEER-NVDA-MEDIAN-PE`, `NEWS-NVDA-01`, `WEB-NVDA-01`) with exact raw `numeric_value` preserved for Stage 4 Python verification. |
+| **LLM Gateway** | **TensorZero** (`config/tensorzero.toml`) via OpenAI-compatible `/openai/v1` (`tensorzero::function_name::<fn>`). Two tiers (`fast_model`, `strong_model`) initially routed to OpenCode Go (`deepseek-v4.1-flash`), ready for 1-line `routing` swap to Google Gemini. |
+| **Caching & Persistence** | **Docker Compose** running:<br>• **Redis 7** — Fail-open async TTL cache (`RedisCache`: 6h fundamentals/peers, 1h news/web).<br>• **PostgreSQL 16** — LangGraph `AsyncPostgresSaver` (checkpointing + HITL resume) + a simple `reports` table via `psycopg` (no Alembic/ORM). |
+| **Observability** | **LangSmith** automatically enabled via `.env` (`get_settings()` exports `LANGSMITH_*` to `os.environ` when `LANGSMITH_TRACING=true`). |
+| **Backend & Frontend** | • **Phase 4:** Minimal 1-file async FastAPI (`capital_compass/api.py`) with SSE streaming, HITL `/resume`, saved reports endpoints, and `/health`.<br>• **Phase 5:** Polished **React UI** (ticker input, history sidebar, live agent timeline showing retries, HITL peer-editor modal, 1Y price chart, peer table, Bull vs Bear cards with clickable citations).<br>• **Phase 6:** Lightweight evals revisited after the core app and UI are complete. |
 
 ---
 
-## 3. High-Level System Architecture
+## 3. LangGraph Multi-Agent Workflow (Single-Ticker + 1 HITL)
 
-```mermaid
-flowchart LR
-    USER["User in React UI<br/>(Single or Compare)"]
-    API["FastAPI Backend<br/>(SSE Streaming + Redis Cache + Postgres)"]
-    TZ["TensorZero<br/>(LLM Gateway)"]
-
-    subgraph GRAPH["LangGraph Multi-Agent Engine (AsyncPostgresSaver Checkpointing)"]
-        P["1. Planner<br/>(Validate tickers &<br/>suggest peers)"]
-        HITL1{{"HITL #1: interrupt()<br/>Approve / Edit Peers<br/>(skippable via auto_approve)"}}
-        R["2. Parallel Research<br/>(Fundamentals + Peers,<br/>News, Web Analyst)"]
-        D["3. Adversarial Debate<br/>(1 Parallel Round)"]
-        V["4. Two-Layer Fact-Checker<br/>(Python + LLM Judge)"]
-        HITL2{{"HITL #2: interrupt()<br/>Exception Escalation<br/>(if degraded or max retries)"}}
-        S["5. Senior Synthesizer<br/>(Final Verdict & Memo)"]
-
-        P --> HITL1 --> R --> D --> V
-        V -->|"Targeted fix (max 2x)"| D
-        V -->|"Verified"| S
-        V -->|"Unresolved at max retries<br/>or degraded source"| HITL2 --> S
-    end
-
-    USER <-->|"Request + Live Progress + HITL Resume"| API
-    API <--> GRAPH
-    GRAPH <--> TZ
+```text
+START → planner → plan_approval (HITL interrupt)
+                    ├── cancelled ──► END
+                    └── approved ───► [fundamentals, news, web_research]  (parallel)
+                                                │
+                                          [bull, bear]                    (parallel)
+                                                │
+                                          fact_checker (Layer 1 Python + Layer 2 LLM)
+                                                ├── fail & retry < 2 ──► failing side(s) only
+                                                └── pass / max retries ─► synthesizer ──► END
 ```
 
----
-
-## 4. Stage-by-Stage High-Level Design
-
-### Data Layer, Caching & Evidence Store
-- Every external tool call (`yfinance`, Finnhub, Tavily) is normalized into a **structured Pydantic model** and cached in **Redis with TTL**.
-- All fetched facts, metrics, news articles, and web snippets are registered in a run-scoped **Evidence Store** — a simple lookup dictionary (`dict[str, EvidenceItem]`) keyed by short IDs (`FIN-NVDA-PE`, `PEER-MEDIAN-PE`, `NEWS-01`, `WEB-01`).
-- **Cite by ID:** Agents never copy-paste URLs or raw blobs; they attach `evidence_ids` to every claim. This powers deterministic verification, compact inter-agent handoffs, and clickable UI citations.
-- **Graceful Degradation:** If any data provider times out or fails, the run does **not** crash or silently produce empty-data reports — the source is marked `degraded`, other branches finish normally, and a clear warning is surfaced (or escalated via HITL #2).
-
-### Stage 1: Planner / Supervisor + HITL #1 (Interactive Plan Approval)
-- Resolves and validates the ticker(s) for either **Single-Ticker** or **Head-to-Head** mode.
-- Identifies suggested sector peers (via Finnhub) and focus areas.
-- **HITL #1 (`interrupt()`):** Pauses with state persisted in PostgreSQL (`AsyncPostgresSaver`) so the user can approve the suggested peers/focus, edit peers (e.g., swap `INTC` for `TSM`), or add a custom focus question (e.g., *"China export risk"*). Supports an `auto_approve=True` flag for unattended DeepEval/batch runs.
-
-### Stage 2: Parallel Research Block
-Runs **3 isolated specialists concurrently** per ticker via LangGraph `Send()` fan-out:
-1. **Fundamentals & Peers Agent** (`yfinance` + Finnhub peers — *Deterministic Fetch + LLM Synthesis*) — fetches target + peer financials (Redis 6h TTL), computes peer medians in Python, registers `FIN-{TICKER}-*` / `PEER-{TICKER}-*` cards, and synthesizes `FundamentalsBrief`.
-2. **News & Sentiment Agent** (Finnhub news — *Deterministic Fetch + LLM Synthesis*) — fetches 30–60d news (Redis 1h TTL), registers `NEWS-{TICKER}-*` cards, and synthesizes `NewsBrief` (sentiment score, catalysts, risks).
-3. **Analyst & Web Research Agent** (Tavily — *Bounded Agentic Tool Loop, max 3 searches*) — dynamically queries Wall Street consensus, upgrades/downgrades, and any `custom_question` from HITL #1 (Redis 1h TTL), auto-registering `WEB-{TICKER}-*` cards and outputting `WebResearchBrief`.
-
-- **Single-Ticker Mode:** 3 parallel branches.
-- **Head-to-Head Mode:** 6 parallel branches (3 for Ticker A + 3 for Ticker B simultaneously), keeping total wall-clock latency roughly the same as single-ticker mode. Ticker-prefixed Evidence IDs prevent key collisions across parallel branches.
-
-### Stage 3: Adversarial Debate (1 Parallel Round)
-Two opposing agents run **in parallel for 1 round** using the specialist briefs and Evidence Store (every argument must cite `evidence_ids`):
-- **Single-Ticker Mode (`NVDA`):**
-  - **Bull Agent** — strongest evidence-backed case *for* investing.
-  - **Bear Agent** — strongest evidence-backed case *against* investing / key risks.
-- **Head-to-Head Mode (`NVDA` vs `AMD`):**
-  - **Ticker A Advocate** — strongest case for why `NVDA` beats `AMD` (calling out `AMD`'s weaknesses).
-  - **Ticker B Advocate** — strongest case for why `AMD` beats `NVDA` (calling out `NVDA`'s risks).
-
-### Stage 4: Two-Layer Fact-Checker & Conditional Retry Loop
-Gatekeeper between Debate and Final Synthesis:
-1. **Layer 1 — Deterministic Python Check (0 LLM cost):**
-   - Verifies every cited `evidence_id` exists in the Evidence Store.
-   - Cross-checks numerical claims against raw `yfinance` values within a strict tolerance.
-2. **Layer 2 — LLM Grounding Judge (fast/cheap model):**
-   - Checks qualitative claims against their cited Evidence Store snippets to flag exaggerations or unsupported assertions.
-3. **Conditional Routing + HITL #2 (Exception-Based Escalation):**
-   - **Pass:** Proceed directly to Stage 5 (0 user interruption).
-   - **Fail (`retry_count < 2`):** Targeted retry — re-runs **only** the failing debate agent with exact error feedback (no API re-fetching, no full pipeline restart).
-   - **Unresolved at `max_retries == 2` or Degraded Data Source:** Triggers **HITL #2 (`interrupt()`)** so the user chooses how to proceed (*Proceed with warning* / *Drop unverified claims* / *Cancel run*). In `auto_approve=True` / eval mode, automatically drops/flags unverified claims and proceeds cleanly to Stage 5.
-
-### Stage 5: Senior Advisor Synthesizer
-Weighs the verified opposing cases + quantitative/peer metrics to output a structured final report:
-- **Single-Ticker Mode:** Verdict (`Invest` / `Hold` / `Avoid`), confidence (`0–100`), time horizon, executive summary, key drivers with citations, Bull/Bear summaries, and any degraded-source warnings.
-- **Head-to-Head Mode:** Winner declaration, dimension-by-dimension comparison (Valuation, Growth, Momentum, Risk), investor-profile fit for each stock, and cited rationale.
+### Key LangGraph Design Notes
+- **Stage 1 Split (`planner` → `plan_approval`):** `interrupt()` re-executes its node from line 1 on `Command(resume=...)`. Keeping Finnhub + Planner LLM I/O inside `planner_node` and isolating `interrupt(..., response_schema=HITLPlanDecision)` inside `plan_approval_node` prevents duplicate API/LLM calls on resume. `auto_approve=True` bypasses the interrupt.
+- **Stage 2 Parallel Research (`fundamentals_node`, `news_node`, `web_research_node`):** 3 concurrent branches sharing `ResearchState` via `merge_dicts` (`evidence_store`) and `operator.add` (`degraded_sources`). Uses `functools.partial` in `StateGraph.add_node` (no custom factory wrappers).
+- **Stage 3 Adversarial Debate (`bull_node`, `bear_node`):** Parallel Bull vs Bear returning `{"debate_arguments": {side: arg}}`. On targeted Stage 4 retries, only the failing side(s) re-run with exact `VerificationIssue` feedback + previous draft, overwriting only their key via `merge_dicts`.
+- **Stage 4 Two-Layer Fact-Checker *(Next to build — Phase 3.5)*:**
+  - Layer 1 (Python, 0 LLM cost): Verify every cited `evidence_id` exists + numeric tolerance check against `EvidenceItem.numeric_value`.
+  - Layer 2 (LLM Judge via `fast_model`): Audit qualitative wording against cited snippets.
+  - Conditional routing: pass → `synthesizer`; fail (`retry_count < 2`) → re-run ONLY `failing_sides`; unresolved at `retry_count >= 2` → drop/flag unverified claims, append warning, proceed cleanly to `synthesizer`.
+- **Stage 5 Senior Advisor Synthesizer & `builder.py` *(Phase 3.6)*:** Weighs verified Bull/Bear arguments + briefs + warnings to produce flat `FinalReport`, wired with `AsyncPostgresSaver`.
 
 ---
 
-## 5. High-Level Frontend Vision (Built Last)
+## 4. Current Progress Snapshot
 
-1. **Input Screen + History Sidebar:** Mode toggle (`Single Ticker` vs `Head-to-Head`), ticker autocomplete, suggested peer chips, and saved past reports.
-2. **Live SSE Execution View:** Real-time progress per agent node, including live visibility when the Fact-Checker flags a claim and triggers a targeted retry.
-3. **Final Report Dashboard:**
-   - Verdict & Confidence header + Telemetry pill (latency, verification rate, tokens/cost)
-   - 1-year interactive price chart (single or normalized `%` head-to-head overlay) + peer metrics table
-   - Side-by-side Bull vs. Bear (or Ticker A vs. Ticker B) cards with clickable `[1]` citation pills
-   - Executive summary + Markdown/PDF export
-
----
-
-## 6. Planned Build Order
-
-1. **Phase 1 — Foundation & Infra:** Clean v2 package structure, `pyproject.toml`, `.env.example`, `.gitignore`, `docker-compose.yml` (**Redis**, **PostgreSQL**, **TensorZero** gateway), and TensorZero config (OpenCode Go → Gemini API ready).
-2. **Phase 2 — Data Layer & Evidence Store:** `yfinance`, Finnhub, Tavily clients (async, timeouts, retries), Pydantic models, **Redis TTL cache**, Evidence Store, and Snapshot record/replay mode.
-3. **Phase 3 — LangGraph Multi-Agent Engine:** Planner → HITL #1 → Parallel Research → 1-Round Debate → Two-Layer Fact-Checker + Retry Loop → HITL #2 → Synthesizer wired with **`AsyncPostgresSaver`** checkpointing (both Single & Compare modes) + mocked unit/integration tests.
-4. **Phase 4 — Observability & DeepEval Benchmark:** Pydantic Logfire + LangSmith + TensorZero telemetry, and 15–20 ticker DeepEval ablation suite on frozen snapshots.
-5. **Phase 5 — FastAPI Backend:** Async REST + SSE streaming endpoints (including `/resume` for HITL interrupts), Redis rate limiting, PostgreSQL report history (Alembic), Markdown/PDF export.
-6. **Phase 6 — React Frontend:** Clean, interactive UI consuming the SSE stream, HITL approval/escalation modals, and structured report payload.
-
----
-
-## 7. Finalized Technical Decisions (Pre-Phase 1)
-
-### 7.1 TensorZero Gateway (`tensorzero.toml`)
-- **Logical Model Tiers:** `fast_model` (Planner, Research extraction, Layer 2 Fact-Checker Judge) and `strong_model` (Adversarial Debate, Senior Synthesizer).
-- **Initial Provider (OpenCode Go):** Both tiers route to **DeepSeek V4.1 Flash 1214** via `type = "openai"`, `api_base = "https://opencode.ai/inference/go/openai/v1"`, `api_key_location = "env::OPENCODE_GO_API_KEY"`.
-- **Future Swap (Gemini API):** Pre-wired `google_ai_studio_gemini` providers (`api_key_location = "env::GEMINI_API_KEY"`) so switching or adding fallback only changes `routing = [...]` in `tensorzero.toml`.
-- **Functions:** `planner`, `research_analyst`, `debate_advocate`, `fact_checker_judge`, `senior_synthesizer` — invoked from LangChain/LangGraph via TensorZero's OpenAI-compatible gateway (`/openai/v1`).
-
-### 7.2 Core Pydantic Schemas & LangGraph State Reducers
-- **Evidence & Grounding:**
-  - `EvidenceItem`: `id` (ticker-prefixed, e.g., `FIN-NVDA-PE`, `NEWS-NVDA-01`, `WEB-NVDA-01`), `source_type`, `ticker`, `title`, `content`, `metric_key`, `numeric_value`, `url`, `published_at`, `fetched_at`.
-  - `SourceStatus`: `source`, `ticker`, `status` (`ok | degraded | failed`), `error_message`.
-- **Stage Models:**
-  - Stage 1: `ResearchPlan(mode, tickers, peers_by_ticker, custom_question)` + `HITLPlanDecision`.
-  - Stage 2: `FundamentalsBrief`, `NewsBrief`, `WebResearchBrief` (each stored in a `dict[str, ...]` keyed by ticker).
-  - Stage 3: `DebateArgument(side, ticker, thesis, claims, key_risks)` where each `Claim` holds `statement`, `evidence_ids`, and optional `numeric_claims: list[NumericClaim]` (`metric_key`, `value`) for Layer 1 Python tolerance checks.
-  - Stage 4: `VerificationReport(passed, total_claims, verified_claims, verification_rate, failing_sides, issues)` + `HITLEscalationDecision`.
-  - Stage 5: `FinalReport` containing `SingleTickerVerdict` or `HeadToHeadVerdict`, plus `degraded_sources`, `verification_summary`, and `telemetry`.
-- **LangGraph `ResearchState` Reducers (Parallel-Safe):**
-  - `merge_dicts` reducer on: `evidence_store`, `fundamentals_briefs`, `news_briefs`, `web_briefs`, and `debate_arguments` (so targeted retries overwrite only the failing side).
-  - `operator.add` reducer on: `degraded_sources`.
-  - Scalar fields: `mode`, `tickers`, `plan`, `retry_count`, `auto_approve`, `verification_report`, `final_report`.
-
-### 7.3 Deferred Items
-- **DeepEval Ticker List & Ablation Metrics:** Intentionally deferred until **Phase 4** (after core engine is working end-to-end).
+- **Done:** Phases 1, 2, 3.1, 3.2 (`planner.py`), 3.3 (`research.py` using `create_agent` + middleware), 3.4 (`debate.py`), plus full code review & bug fixes. All **38 unit tests pass** (`uv run --no-sync pytest tests/unit/ -v`).
+- **Next Step:** **Phase 3.5** — `capital_compass/graph/verifier.py` + `capital_compass/graph/nodes/fact_checker.py`, followed by **3.6** (`synthesizer.py` + `builder.py` + Phase 3 integration tests).

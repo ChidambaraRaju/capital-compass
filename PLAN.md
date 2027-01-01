@@ -91,12 +91,12 @@ START → planner → plan_approval (HITL interrupt)
   - Single-ticker `ResearchState` with `merge_dicts` and `operator.add` reducers; clean centralized prompts.
 - [x] **3.2 Stage 1: Planner + HITL Plan Approval (`graph/nodes/planner.py`)**
   - Validate ticker, fetch suggested peers via Finnhub, generate focus areas, and pause via `interrupt()` for peer approval/editing + optional custom question (skippable via `auto_approve=True`).
-- [ ] **3.3 Stage 2: Parallel Research Nodes (`graph/nodes/research.py`)**
+- [x] **3.3 Stage 2: Parallel Research Nodes (`graph/nodes/research.py`)**
   - 3 parallel specialist nodes sharing `ResearchState`:
     - `fundamentals_node` (deterministic `yfinance` fetch + peer medians + LLM synthesis)
     - `news_node` (deterministic Finnhub news fetch + LLM synthesis)
     - `web_research_node` (bounded agentic Tavily tool loop, max 3 searches)
-- [ ] **3.4 Stage 3: Adversarial Debate (`graph/nodes/debate.py`)**
+- [x] **3.4 Stage 3: Adversarial Debate (`graph/nodes/debate.py`)**
   - Parallel `bull_node` and `bear_node` citing `evidence_ids` + `numeric_claims` (accepting targeted retry feedback from Stage 4).
 - [ ] **3.5 Stage 4: Two-Layer Fact-Checker (`graph/verifier.py`, `graph/nodes/fact_checker.py`)**
   - Layer 1 (deterministic Python): verify every `evidence_id` exists + numeric tolerance check against raw `EvidenceItem.numeric_value`.
