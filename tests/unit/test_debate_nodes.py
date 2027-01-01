@@ -11,7 +11,6 @@ from capital_compass.schemas import (
     Claim,
     DebateArgument,
     EvidenceItem,
-    NumericClaim,
     ResearchBrief,
     ResearchPlan,
     VerificationIssue,
@@ -52,7 +51,6 @@ def _sample_state() -> ResearchState:
                 title="NVDA Gross Margin",
                 content="NVDA Gross Margin: 73.00%",
                 metric_key="gross_margin",
-                numeric_value=0.73,
             ),
             "FIN-NVDA-PE": EvidenceItem(
                 id="FIN-NVDA-PE",
@@ -61,7 +59,6 @@ def _sample_state() -> ResearchState:
                 title="NVDA Trailing P/E",
                 content="NVDA Trailing P/E Ratio: 45.20x",
                 metric_key="pe_ratio",
-                numeric_value=45.2,
             ),
         },
     }
@@ -77,7 +74,6 @@ async def test_bull_and_bear_run_in_parallel_and_merge_arguments() -> None:
                 Claim(
                     statement="Gross margin stands at 73%.",
                     evidence_ids=["FIN-NVDA-GROSS-MARGIN"],
-                    numeric_claims=[NumericClaim(evidence_id="FIN-NVDA-GROSS-MARGIN", claimed_value=0.73)],
                 )
             ],
         )
@@ -91,7 +87,6 @@ async def test_bull_and_bear_run_in_parallel_and_merge_arguments() -> None:
                 Claim(
                     statement="Trailing P/E is elevated at 45.2x.",
                     evidence_ids=["FIN-NVDA-PE"],
-                    numeric_claims=[NumericClaim(evidence_id="FIN-NVDA-PE", claimed_value=45.2)],
                 )
             ],
         )
@@ -112,8 +107,8 @@ async def test_bull_and_bear_run_in_parallel_and_merge_arguments() -> None:
     assert result["debate_arguments"]["bull"].side == "bull"
     assert result["debate_arguments"]["bull"].ticker == "NVDA"
     assert result["debate_arguments"]["bear"].side == "bear"
-    # Raw numeric values must be surfaced in prompts for Stage 4 NumericClaim accuracy.
-    assert "raw numeric_value=0.73" in bull_llm.calls[0][1][1]
+    # Formatted Evidence Store cards must be surfaced in prompts for grounding.
+    assert "[FIN-NVDA-GROSS-MARGIN] NVDA Gross Margin: 73.00%" in bull_llm.calls[0][1][1]
 
 
 async def test_targeted_retry_passes_feedback_and_overwrites_only_failing_side() -> None:
@@ -137,7 +132,6 @@ async def test_targeted_retry_passes_feedback_and_overwrites_only_failing_side()
             Claim(
                 statement="Trailing P/E is 45.2x.",
                 evidence_ids=["FIN-NVDA-PE"],
-                numeric_claims=[NumericClaim(evidence_id="FIN-NVDA-PE", claimed_value=45.2)],
             )
         ],
     )
@@ -155,11 +149,9 @@ async def test_targeted_retry_passes_feedback_and_overwrites_only_failing_side()
             VerificationIssue(
                 side="bear",
                 claim_index=0,
-                layer="layer1_numeric",
-                message="Claimed 60.0 vs expected 45.2.",
+                layer="layer2_llm",
+                message="Claimed 60x P/E contradicts cited 45.20x.",
                 evidence_id="FIN-NVDA-PE",
-                claimed_value=60.0,
-                expected_value=45.2,
             )
         ],
     )
@@ -175,7 +167,7 @@ async def test_targeted_retry_passes_feedback_and_overwrites_only_failing_side()
     # Prompt sent to bear_node includes exact Stage 4 feedback + previous draft.
     user_prompt = bear_llm.calls[0][1][1]
     assert "REVISION REQUIRED" in user_prompt
-    assert "Claimed 60.0 vs expected 45.2." in user_prompt
+    assert "Claimed 60x P/E contradicts cited 45.20x." in user_prompt
     assert "Old bear thesis with wrong number." in user_prompt
 
     # Only bear was updated; verified bull argument remains untouched.

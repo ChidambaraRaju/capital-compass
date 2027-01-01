@@ -5,14 +5,18 @@ description = "Multi-agent equity research and verification platform built with 
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "fastapi>=0.170.9",
     "httpx>=0.28.1",
     "langchain>=1.0.0",
     "langchain-openai>=0.3.28",
     "langchain-tavily>=0.2.18",
     "langgraph>=1.0.0",
+    "langgraph-checkpoint-postgres>=3.3.1",
+    "psycopg[binary,pool]>=3.3.11",
     "pydantic>=2.11.7",
     "pydantic-settings>=2.10.1",
     "redis>=8.2.1",
+    "uvicorn>=0.58.0",
     "yfinance>=1.9.0",
 ]
 

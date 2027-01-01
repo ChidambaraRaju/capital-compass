@@ -2,7 +2,7 @@
 
 Every external fact gets a short, ticker-prefixed Evidence ID (``FIN-NVDA-PE``,
 ``PEER-NVDA-MEDIAN-PE``, ``NEWS-NVDA-01``, ``WEB-NVDA-01``) so parallel
-research branches never collide and Stage 4 can verify numeric claims.
+research branches never collide and Stage 4 can verify citations.
 """
 
 from capital_compass.data.yfinance_client import compute_one_year_return
@@ -30,7 +30,7 @@ _METRICS: dict[str, tuple[str, str, str]] = {
 
 
 def _format_value(value: float, kind: str, currency: str = "USD") -> str:
-    """Format a numeric metric for prompts (raw float stays in ``numeric_value``)."""
+    """Format a numeric metric into a readable string for prompts."""
     if kind == "ratio":
         return f"{value:.2f}x"
     if kind == "percent":
@@ -62,7 +62,6 @@ def register_fundamentals_evidence(data: FundamentalsData) -> dict[str, Evidence
             title=f"{ticker} {label}",
             content=f"{ticker} {label}: {_format_value(value, kind, currency)}",
             metric_key=field_name,
-            numeric_value=value,
             fetched_at=data.fetched_at,
         )
 
@@ -77,7 +76,6 @@ def register_fundamentals_evidence(data: FundamentalsData) -> dict[str, Evidence
             title=f"{ticker} 1-Year Price Return",
             content=f"{ticker} 1-Year Price Return: {one_year_return:.2%}",
             metric_key="one_year_return",
-            numeric_value=one_year_return,
             fetched_at=data.fetched_at,
         )
 
@@ -97,7 +95,6 @@ def register_fundamentals_evidence(data: FundamentalsData) -> dict[str, Evidence
                 title=f"{ticker} Peer Median {label}",
                 content=f"Peer median {label}{peer_note}: {_format_value(median_val, kind, currency)}",
                 metric_key=f"peer_median_{field_name}",
-                numeric_value=median_val,
                 fetched_at=data.fetched_at,
             )
 

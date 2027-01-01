@@ -28,9 +28,6 @@ class EvidenceItem(BaseModel):
     title: str
     content: str = Field(description="Formatted fact text shown to agents in prompts.")
     metric_key: str | None = None
-    numeric_value: float | None = Field(
-        default=None, description="Exact raw float used by Stage 4 Layer 1 numeric verification."
-    )
     url: str | None = None
     published_at: datetime | None = None
     fetched_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
@@ -151,19 +148,11 @@ class ResearchBrief(BaseModel):
 # --- Stage 3: Adversarial Debate (Bull vs Bear) ---
 
 
-class NumericClaim(BaseModel):
-    """Numeric value checked deterministically against EvidenceItem.numeric_value."""
-
-    evidence_id: str
-    claimed_value: float
-
-
 class Claim(BaseModel):
     """Single evidence-backed claim inside a Bull or Bear argument."""
 
     statement: str
     evidence_ids: list[str] = Field(min_length=1)
-    numeric_claims: list[NumericClaim] = Field(default_factory=list)
 
 
 class DebateArgument(BaseModel):
@@ -180,16 +169,14 @@ class DebateArgument(BaseModel):
 
 
 class VerificationIssue(BaseModel):
-    """Specific grounding or numerical issue flagged on a debate claim."""
+    """Specific citation or grounding issue flagged on a debate claim."""
 
     side: DebateSide
     claim_index: int = Field(ge=0)
-    layer: Literal["layer1_id", "layer1_numeric", "layer2_llm"]
+    layer: Literal["layer1_id", "layer2_llm"]
     severity: Literal["error", "warning"] = "error"
     message: str
     evidence_id: str | None = None
-    claimed_value: float | None = None
-    expected_value: float | None = None
 
 
 class VerificationReport(BaseModel):

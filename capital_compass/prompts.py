@@ -12,20 +12,6 @@ from capital_compass.schemas import (
 )
 
 
-def format_evidence_with_raw_values(evidence: dict[str, EvidenceItem]) -> str:
-    """Format Evidence Store items, showing exact `numeric_value` for quantitative cards."""
-    if not evidence:
-        return "(No evidence items available.)"
-
-    lines: list[str] = []
-    for item in evidence.values():
-        if item.numeric_value is not None:
-            lines.append(f"[{item.id}] {item.content} (raw numeric_value={item.numeric_value})")
-        else:
-            lines.append(f"[{item.id}] {item.content}")
-    return "\n".join(lines)
-
-
 def format_briefs_section(
     fundamentals_brief: ResearchBrief | None,
     news_brief: ResearchBrief | None,
@@ -176,12 +162,10 @@ def build_debate_system_prompt(side: DebateSide, ticker: str) -> str:
         f"{role}\n\n"
         "Strict Grounding Rules (audited automatically by Stage 4 Fact-Checker):\n"
         "1. Every Claim MUST cite 1+ valid `evidence_ids` from the Evidence Store.\n"
-        "2. Whenever a Claim cites a quantitative card (containing `raw numeric_value=...`), include "
-        "a matching `NumericClaim(evidence_id=..., claimed_value=...)` using that EXACT raw scale "
-        "(e.g. 0.73 for 73.00%, 45.2 for 45.20x).\n"
-        "3. Never exaggerate or cite Evidence IDs that do not exist.\n"
-        "4. Produce 3 to 5 distinct claims plus honest `caveats`.\n"
-        f"5. Set `side` to '{side}' and `ticker` to '{ticker}'."
+        "2. Match numbers and facts accurately to the cited Evidence Store cards—never invent "
+        "figures or cite Evidence IDs that do not exist.\n"
+        "3. Produce 3 to 5 distinct claims plus honest `caveats`.\n"
+        f"4. Set `side` to '{side}' and `ticker` to '{ticker}'."
     )
 
 
@@ -218,13 +202,14 @@ def build_debate_user_prompt(
 # --- Stage 4: Layer 2 Fact-Checker LLM Judge ---
 
 FACT_CHECKER_SYSTEM_PROMPT = """\
-You are a strict equity research Fact-Checker (Layer 2 Qualitative Grounding Judge).
-Layer 1 (Python) already checked Evidence ID existence and numeric accuracy.
-Your ONLY job is to audit whether each claim's QUALITATIVE wording is supported by its cited snippets.
+You are a strict equity research Fact-Checker (Layer 2 Grounding Judge).
+Layer 1 (Python) already verified that every cited Evidence ID exists in the Evidence Store.
+Your job is to audit whether each claim's facts, numbers, and reasoning are faithfully supported
+by its cited evidence cards.
 
 Flag a claim ONLY when:
-- It asserts a material fact, event, or conclusion not supported by its cited evidence.
-- It materially exaggerates or contradicts the cited evidence.
+- It asserts a material fact, number, event, or conclusion not supported by its cited evidence.
+- It materially exaggerates, misstates, or contradicts the cited evidence.
 
 Do NOT flag modest analytical framing that follows from the facts or minor rounding.
 Return an empty `issues` list if all claims are faithfully supported.

@@ -15,6 +15,13 @@ def test_settings_builds_tensorzero_openai_url() -> None:
     assert cfg.tensorzero_openai_base_url == "http://localhost:3000/openai/v1"
 
 
+def test_settings_normalizes_sqlalchemy_database_url_for_psycopg() -> None:
+    cfg = Settings(database_url="postgresql+psycopg://user:pass@localhost:5432/db")
+    assert cfg.psycopg_database_url == "postgresql://user:pass@localhost:5432/db"
+    plain = Settings(database_url="postgresql://user:pass@localhost:5432/db")
+    assert plain.psycopg_database_url == "postgresql://user:pass@localhost:5432/db"
+
+
 def test_get_llm_targets_tensorzero_function() -> None:
     cfg = Settings(tensorzero_base_url="http://localhost:3000")
     llm = get_llm("planner", session_id="run-123", settings=cfg)

@@ -50,6 +50,14 @@ class Settings(BaseSettings):
         """Return TensorZero's OpenAI-compatible inference base URL."""
         return f"{self.tensorzero_base_url.rstrip('/')}/openai/v1"
 
+    @property
+    def psycopg_database_url(self) -> str:
+        """Return a libpq/psycopg-compatible PostgreSQL URI (strips SQLAlchemy '+driver' prefixes)."""
+        scheme, sep, rest = self.database_url.partition("://")
+        if sep and "+" in scheme and scheme.startswith("postgres"):
+            return f"postgresql://{rest}"
+        return self.database_url
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

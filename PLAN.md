@@ -33,7 +33,7 @@ capital-compass/
 │   │   └── tavily_client.py        # Async Tavily search + bounded tool wrapper (max 3 calls)
 │   ├── graph/
 │   │   ├── state.py                # ResearchState TypedDict + merge_dicts / operator.add reducers
-│   │   ├── verifier.py             # Layer 1 Python math/ID checks + Layer 2 LLM grounding judge
+│   │   ├── verifier.py             # Layer 1 Python ID checks + Layer 2 LLM grounding judge
 │   │   ├── nodes/
 │   │   │   ├── planner.py          # Stage 1 Planner + HITL #1 Plan Approval interrupt()
 │   │   │   ├── research.py         # Stage 2 Fundamentals, News, and bounded Web Research nodes
@@ -97,16 +97,16 @@ START → planner → plan_approval (HITL interrupt)
     - `news_node` (deterministic Finnhub news fetch + LLM synthesis)
     - `web_research_node` (bounded agentic Tavily tool loop, max 3 searches)
 - [x] **3.4 Stage 3: Adversarial Debate (`graph/nodes/debate.py`)**
-  - Parallel `bull_node` and `bear_node` citing `evidence_ids` + `numeric_claims` (accepting targeted retry feedback from Stage 4).
-- [ ] **3.5 Stage 4: Two-Layer Fact-Checker (`graph/verifier.py`, `graph/nodes/fact_checker.py`)**
-  - Layer 1 (deterministic Python): verify every `evidence_id` exists + numeric tolerance check against raw `EvidenceItem.numeric_value`.
-  - Layer 2 (LLM judge via `fast_model`): check qualitative claims against cited snippets.
+  - Parallel `bull_node` and `bear_node` citing `evidence_ids` (accepting targeted retry feedback from Stage 4).
+- [x] **3.5 Stage 4: Two-Layer Fact-Checker (`graph/verifier.py`, `graph/nodes/fact_checker.py`)**
+  - Layer 1 (deterministic Python): verify every cited `evidence_id` exists in the Evidence Store (and every claim has at least one citation).
+  - Layer 2 (LLM judge via `fast_model`): audit each claim's facts, numbers, and framing against its cited snippets.
   - Conditional routing: pass → `synthesizer`; fail (`retry_count < 2`) → re-run **only** failing side(s); unresolved at `retry_count >= 2` → drop/flag unverified claims with a warning and proceed to `synthesizer`.
-- [ ] **3.6 Stage 5: Senior Advisor Synthesizer & Graph Builder (`graph/nodes/synthesizer.py`, `graph/builder.py`)**
+- [x] **3.6 Stage 5: Senior Advisor Synthesizer & Graph Builder (`graph/nodes/synthesizer.py`, `graph/builder.py`)**
   - Produce `FinalReport` (`Invest` / `Hold` / `Avoid`, confidence, summaries, key drivers/risks, warnings).
   - Wire full `StateGraph` with `AsyncPostgresSaver` checkpointing.
-- [ ] **Phase 3 Verification:**
-  - Unit tests for Layer 1 math/ID checks and every node; end-to-end mocked graph tests covering HITL resume, targeted retry, and max-retry auto-drop (`uv run pytest`).
+- [x] **Phase 3 Verification:**
+  - Unit tests for Layer 1 ID checks and every node; end-to-end mocked graph tests covering HITL resume, targeted retry, and max-retry auto-drop (`uv run pytest`).
 
 ---
 
@@ -114,13 +114,13 @@ START → planner → plan_approval (HITL interrupt)
 
 **Goal:** Single-file async FastAPI server (`capital_compass/api.py`) streaming live LangGraph progress via SSE, resuming HITL interrupts, and persisting saved reports in PostgreSQL (plain `psycopg`, no Alembic/ORM or rate-limiting overhead).
 
-- [ ] **4.1 Report Persistence & Endpoints (`capital_compass/api.py`)**
+- [x] **4.1 Report Persistence & Endpoints (`capital_compass/api.py`)**
   - Auto-created `reports` table in Postgres via `psycopg`.
   - `POST /api/research/start` (streams live node progress + HITL interrupt payload via SSE).
   - `POST /api/research/{thread_id}/resume` (resumes HITL via `Command(resume=...)` and streams remaining nodes to final report).
   - `GET /api/reports` & `GET /api/reports/{id}` (saved report history).
   - `GET /api/health` (checks Postgres, Redis, TensorZero).
-- [ ] **Phase 4 Verification:** FastAPI integration tests for SSE stream, HITL resume, and report history (`uv run pytest`).
+- [x] **Phase 4 Verification:** FastAPI integration tests for SSE stream, HITL resume, and report history (`uv run pytest`).
 
 ---
 

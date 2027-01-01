@@ -14,7 +14,6 @@ from capital_compass.schemas import (
     FundamentalsMetrics,
     HITLPlanDecision,
     NewsArticle,
-    NumericClaim,
     PricePoint,
     ResearchBrief,
     ResearchPlan,
@@ -40,7 +39,6 @@ def test_evidence_item_and_source_status_round_trip() -> None:
         title="NVDA Trailing P/E",
         content="NVDA trades at a trailing P/E of 45.2x.",
         metric_key="pe_ratio",
-        numeric_value=45.2,
     )
     assert item.fetched_at.tzinfo is not None
     assert EvidenceItem.model_validate_json(item.model_dump_json()) == item
@@ -106,7 +104,6 @@ def test_debate_verification_and_final_report_models() -> None:
             Claim(
                 statement="Gross margin stands at 73%.",
                 evidence_ids=["FIN-NVDA-GROSS-MARGIN"],
-                numeric_claims=[NumericClaim(evidence_id="FIN-NVDA-GROSS-MARGIN", claimed_value=0.73)],
             )
         ],
     )
@@ -125,11 +122,9 @@ def test_debate_verification_and_final_report_models() -> None:
             VerificationIssue(
                 side="bear",
                 claim_index=1,
-                layer="layer1_numeric",
-                message="Claimed P/E of 60.0 exceeds tolerance vs actual 45.2.",
-                evidence_id="FIN-NVDA-PE",
-                claimed_value=60.0,
-                expected_value=45.2,
+                layer="layer1_id",
+                message="Cited evidence ID 'FIN-NVDA-FAKE' does not exist in Evidence Store.",
+                evidence_id="FIN-NVDA-FAKE",
             )
         ],
     )

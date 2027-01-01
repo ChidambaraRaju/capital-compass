@@ -10,13 +10,13 @@ from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 
+from capital_compass.data.evidence_store import format_evidence_for_prompt
 from capital_compass.graph.state import ResearchState
 from capital_compass.llm import get_llm
 from capital_compass.prompts import (
     build_debate_system_prompt,
     build_debate_user_prompt,
     format_briefs_section,
-    format_evidence_with_raw_values,
 )
 from capital_compass.schemas import DebateArgument, DebateSide, VerificationIssue
 
@@ -55,7 +55,7 @@ async def _run_debate_side(
         state.get("news_brief"),
         state.get("web_brief"),
     )
-    evidence_text = format_evidence_with_raw_values(evidence_store)
+    evidence_text = format_evidence_for_prompt(evidence_store)
     system_prompt = build_debate_system_prompt(side, plan.ticker)
     user_prompt = build_debate_user_prompt(
         plan=plan,

@@ -17,7 +17,7 @@
 | :--- | :--- |
 | **Research Scope** | **Single-Ticker Deep Dive** with automatic sector peer benchmarking (`yfinance` + Python-computed peer medians). |
 | **Data Providers (Hybrid Pattern)** | • **`yfinance`** *(Deterministic Fetch → LLM Synthesis)* — 10 core metrics (`debtToEquity` normalized to ratio), 1Y OHLCV history, Python peer medians.<br>• **Finnhub** *(Deterministic Fetch → LLM Synthesis)* — Sector peers (`/stock/peers`) & 30d company news (`/company-news`), using `X-Finnhub-Token` header with bounded retries and graceful degradation.<br>• **Tavily** *(LangChain v1 `create_agent` ReAct loop)* — Bounded `web_search` tool + `ToolCallLimitMiddleware` (max 3 searches) + `ModelCallLimitMiddleware` + `ToolStrategy(ResearchBrief)`. |
-| **Evidence Store & Grounding** | Run-scoped `dict[str, EvidenceItem]` keyed by ticker-prefixed IDs (`FIN-NVDA-PE`, `PEER-NVDA-MEDIAN-PE`, `NEWS-NVDA-01`, `WEB-NVDA-01`) with exact raw `numeric_value` preserved for Stage 4 Python verification. |
+| **Evidence Store & Grounding** | Run-scoped `dict[str, EvidenceItem]` keyed by ticker-prefixed IDs (`FIN-NVDA-PE`, `PEER-NVDA-MEDIAN-PE`, `NEWS-NVDA-01`, `WEB-NVDA-01`) powering Stage 4 citation verification and frontend clickable citation popovers. |
 | **LLM Gateway** | **TensorZero** (`config/tensorzero.toml`) via OpenAI-compatible `/openai/v1` (`tensorzero::function_name::<fn>`). Two tiers (`fast_model`, `strong_model`) initially routed to OpenCode Go (`deepseek-v4.1-flash`), ready for 1-line `routing` swap to Google Gemini. |
 | **Caching & Persistence** | **Docker Compose** running:<br>• **Redis 7** — Fail-open async TTL cache (`RedisCache`: 6h fundamentals/peers, 1h news/web).<br>• **PostgreSQL 16** — LangGraph `AsyncPostgresSaver` (checkpointing + HITL resume) + a simple `reports` table via `psycopg` (no Alembic/ORM). |
 | **Observability** | **LangSmith** automatically enabled via `.env` (`get_settings()` exports `LANGSMITH_*` to `os.environ` when `LANGSMITH_TRACING=true`). |
@@ -43,15 +43,15 @@ START → planner → plan_approval (HITL interrupt)
 - **Stage 1 Split (`planner` → `plan_approval`):** `interrupt()` re-executes its node from line 1 on `Command(resume=...)`. Keeping Finnhub + Planner LLM I/O inside `planner_node` and isolating `interrupt(..., response_schema=HITLPlanDecision)` inside `plan_approval_node` prevents duplicate API/LLM calls on resume. `auto_approve=True` bypasses the interrupt.
 - **Stage 2 Parallel Research (`fundamentals_node`, `news_node`, `web_research_node`):** 3 concurrent branches sharing `ResearchState` via `merge_dicts` (`evidence_store`) and `operator.add` (`degraded_sources`). Uses `functools.partial` in `StateGraph.add_node` (no custom factory wrappers).
 - **Stage 3 Adversarial Debate (`bull_node`, `bear_node`):** Parallel Bull vs Bear returning `{"debate_arguments": {side: arg}}`. On targeted Stage 4 retries, only the failing side(s) re-run with exact `VerificationIssue` feedback + previous draft, overwriting only their key via `merge_dicts`.
-- **Stage 4 Two-Layer Fact-Checker *(Next to build — Phase 3.5)*:**
-  - Layer 1 (Python, 0 LLM cost): Verify every cited `evidence_id` exists + numeric tolerance check against `EvidenceItem.numeric_value`.
-  - Layer 2 (LLM Judge via `fast_model`): Audit qualitative wording against cited snippets.
-  - Conditional routing: pass → `synthesizer`; fail (`retry_count < 2`) → re-run ONLY `failing_sides`; unresolved at `retry_count >= 2` → drop/flag unverified claims, append warning, proceed cleanly to `synthesizer`.
-- **Stage 5 Senior Advisor Synthesizer & `builder.py` *(Phase 3.6)*:** Weighs verified Bull/Bear arguments + briefs + warnings to produce flat `FinalReport`, wired with `AsyncPostgresSaver`.
+- **Stage 4 Two-Layer Fact-Checker (`verifier.py`, `fact_checker.py`):**
+  - Layer 1 (Python, 0 LLM cost): Verify every cited `evidence_id` exists in the Evidence Store (no `NumericClaim` extraction — keeps prompts clean and avoids scale-mismatch false retries).
+  - Layer 2 (LLM Judge via `fast_model`): Audit each claim's facts, numbers, and framing against its cited evidence cards.
+  - Routing via LangGraph `Command[Literal["bull", "bear", "synthesizer"]]`: pass → `synthesizer`; fail (`retry_count < 2`) → re-run ONLY `failing_sides`; unresolved at `retry_count >= 2` → drop unverified claims, append warning, proceed cleanly to `synthesizer`.
+- **Stage 5 Senior Advisor Synthesizer & `builder.py` (`synthesizer.py`, `builder.py`):** Weighs verified Bull/Bear arguments + briefs + warnings to produce flat `FinalReport` (filtering out any invalid Evidence IDs), wired with `build_research_graph()` and pooled `postgres_checkpointer()` (`AsyncPostgresSaver`).
 
 ---
 
 ## 4. Current Progress Snapshot
 
-- **Done:** Phases 1, 2, 3.1, 3.2 (`planner.py`), 3.3 (`research.py` using `create_agent` + middleware), 3.4 (`debate.py`), plus full code review & bug fixes. All **38 unit tests pass** (`uv run --no-sync pytest tests/unit/ -v`).
-- **Next Step:** **Phase 3.5** — `capital_compass/graph/verifier.py` + `capital_compass/graph/nodes/fact_checker.py`, followed by **3.6** (`synthesizer.py` + `builder.py` + Phase 3 integration tests).
+- **Done:** Phases 1, 2, 3, and **Phase 4** (`capital_compass/api.py` — 1-file FastAPI backend with SSE streaming, HITL `/resume`, plain-`psycopg` Postgres `reports` table, and `/health`). All **51 unit & FastAPI integration tests pass** (`uv run --no-sync pytest tests/unit/ -v`).
+- **Next Step:** **Phase 5** — Polished React frontend (`frontend/`: ticker input, saved reports sidebar, live SSE agent timeline showing Fact-Checker retries, HITL peer-editor modal, 1Y price chart, peer comparison table, and Bull vs Bear cards with clickable Evidence Store citations).

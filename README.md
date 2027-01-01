@@ -22,7 +22,7 @@
 
 **Capital Compass v2** is a clean, readable multi-agent equity research platform that runs a **Single-Ticker Deep Dive** with automatic sector peer benchmarking, Human-in-the-Loop plan approval, parallel specialist research, Bull vs. Bear adversarial debate, and Two-Layer Fact-Checking with targeted retries.
 
-> **Current Status:** Phases 1, 2, and 3.1–3.4 complete (**38 unit tests passing**). Next up: **Phase 3.5 (Stage 4: Two-Layer Fact-Checker)**. See [`PLAN.md`](PLAN.md) for the live checklist.
+> **Current Status:** Phases 1–4 complete (**51 unit & FastAPI integration tests passing**). Next up: **Phase 5 (Polished React Frontend)**. See [`PLAN.md`](PLAN.md) for the live checklist.
 
 ---
 
@@ -39,7 +39,7 @@ flowchart LR
         HITL{{"1b. Plan Approval<br/>interrupt(): Edit Peers / Focus"}}
         R["2. Parallel Research<br/>Fundamentals, News, Web (create_agent)"]
         D["3. Parallel Debate<br/>Bull vs Bear"]
-        V["4. Two-Layer Fact-Checker<br/>Python Math/ID + LLM Judge"]
+        V["4. Two-Layer Fact-Checker<br/>Python ID Check + LLM Judge"]
         S["5. Senior Synthesizer<br/>Cited Verdict & Memo"]
 
         P --> HITL --> R --> D --> V
@@ -59,7 +59,7 @@ flowchart LR
 - **Hybrid Workflow + Agent Pattern:**
   - **Deterministic Fetch → LLM Synthesis** for `yfinance` fundamentals/peer medians (`fundamentals_node`) and Finnhub company news (`news_node`).
   - **LangChain v1 `create_agent` ReAct Loop** for open-ended web research (`web_research_node`) using `ToolCallLimitMiddleware` (max 3 Tavily searches), `ModelCallLimitMiddleware`, and `ToolStrategy(ResearchBrief)`.
-- **Evidence Store & Citation Grounding:** Every fetched fact receives a short, ticker-prefixed Evidence ID (`FIN-NVDA-PE`, `PEER-NVDA-MEDIAN-PE`, `NEWS-NVDA-01`, `WEB-NVDA-01`) with raw `numeric_value` preserved for Stage 4 Python verification.
+- **Evidence Store & Citation Grounding:** Every fetched fact receives a short, ticker-prefixed Evidence ID (`FIN-NVDA-PE`, `PEER-NVDA-MEDIAN-PE`, `NEWS-NVDA-01`, `WEB-NVDA-01`) used for Stage 4 citation verification and frontend clickable citations.
 - **HITL Without Duplicate I/O:** Stage 1 separates `planner_node` (Finnhub + LLM) from `plan_approval_node` (`interrupt(..., response_schema=HITLPlanDecision)`) so resuming never re-fetches peers or re-runs the LLM.
 - **Fail-Open Redis Cache & Graceful Degradation:** Async Redis TTL caching (`6h` fundamentals/peers, `1h` news/web) that fails open if Redis is down, plus structured `SourceStatus` degradation instead of crashing runs.
 - **Config-Driven LLM Gateway (`TensorZero`):** Routes `fast_model` and `strong_model` tiers through `config/tensorzero.toml` for a 1-line swap between OpenCode Go and Google Gemini.
@@ -72,8 +72,8 @@ flowchart LR
 | :--- | :--- | :---: |
 | **Phase 1** | Foundation, `uv` setup, Docker Compose (Postgres, Redis, TensorZero), LLM gateway wrapper | ✅ Done |
 | **Phase 2** | Flat Pydantic schemas, fail-open Redis cache, `yfinance`/`Finnhub`/`Tavily` clients, Evidence Store | ✅ Done |
-| **Phase 3** | LangGraph Multi-Agent Engine (`state`, `planner` + HITL, parallel `research`, `debate`, `fact_checker`, `synthesizer`, `builder` + `AsyncPostgresSaver`) | 🚧 In Progress (3.1–3.4 done) |
-| **Phase 4** | Minimal 1-file FastAPI backend (`api.py`: SSE streaming, `/resume`, Postgres report history, `/health`) | 📋 Planned |
+| **Phase 3** | LangGraph Multi-Agent Engine (`state`, `planner` + HITL, parallel `research`, `debate`, `fact_checker`, `synthesizer`, `builder` + `AsyncPostgresSaver`) | ✅ Done |
+| **Phase 4** | Minimal 1-file FastAPI backend (`api.py`: SSE streaming, `/resume`, Postgres report history, `/health`) | ✅ Done |
 | **Phase 5** | Polished React UI (ticker input, history sidebar, live SSE timeline, HITL peer modal, 1Y chart, peer table, Bull/Bear citation cards) | 📋 Planned |
 | **Phase 6** | Lightweight evaluations (revisited after core app & UI) | 📋 Deferred |
 

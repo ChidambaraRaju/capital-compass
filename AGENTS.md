@@ -17,7 +17,7 @@ Follow these rules on every change in this repository. For architecture and stac
 5. **Config-Driven Provider Switching:**
    - Never hardcode provider-specific logic inside agents. Keep model configuration in `tensorzero.toml` and `.env` so switching from OpenCode Go to Google Gemini requires minimal config changes.
 6. **Deterministic Math & Guardrails in Python:**
-   - Keep financial arithmetic (peer medians, ratio calculations, Layer 1 numeric tolerance checks), evidence ID verification, and hard HITL escalation triggers (`retry_count >= 2`, degraded data sources) in plain, unit-testable Python functions—never rely solely on an LLM for math or safety gates.
+   - Keep financial arithmetic (peer medians, 1Y return, ratio normalization), Layer 1 Evidence ID verification, and hard retry caps (`retry_count >= 2`, degraded source tracking) in plain, unit-testable Python functions—never rely solely on an LLM for math or safety gates.
 7. **Strict Schemas & No Silent Failures:**
    - Every agent node must return a typed Pydantic model, and errors must be surfaced clearly—never swallow exceptions with bare `except: pass`.
 8. **Keep Prompts Readable & Centralized:**

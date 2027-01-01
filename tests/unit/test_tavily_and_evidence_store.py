@@ -72,12 +72,12 @@ def test_register_fundamentals_and_peer_evidence_ids() -> None:
 
     items = register_fundamentals_evidence(data)
 
-    assert items["FIN-NVDA-PE"].numeric_value == 45.2
+    assert items["FIN-NVDA-PE"].metric_key == "pe_ratio"
     assert "45.20x" in items["FIN-NVDA-PE"].content
     assert "3.40T" in items["FIN-NVDA-MCAP"].content
-    assert items["FIN-NVDA-GROSS-MARGIN"].numeric_value == 0.73
-    assert items["FIN-NVDA-1Y-RETURN"].numeric_value == 0.4
-    assert items["PEER-NVDA-MEDIAN-PE"].numeric_value == 35.0
+    assert "73.00%" in items["FIN-NVDA-GROSS-MARGIN"].content
+    assert "40.00%" in items["FIN-NVDA-1Y-RETURN"].content
+    assert "35.00x" in items["PEER-NVDA-MEDIAN-PE"].content
     assert "AMD, AVGO" in items["PEER-NVDA-MEDIAN-PE"].content
 
 
